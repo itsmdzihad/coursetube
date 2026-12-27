@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { supportsDirectoryPicker } from './browserMode';
 import type { AppSettings, Course, CourseSummary, VideoProgress } from './types';
 import { Navbar } from './components/Navbar';
 import { Dashboard } from './components/Dashboard';
-import { AddCourseModal } from './components/AddCourseModal';
 import { CoursePlayerView } from './components/CoursePlayerView';
 import { Loader2 } from 'lucide-react';
 
@@ -41,21 +41,23 @@ export function App() {
   const [activeCourse, setActiveCourse] = useState<Course | null>(null);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   const [courseProgress, setCourseProgress] = useState<Record<string, VideoProgress>>({});
+  const [needsReconnect, setNeedsReconnect] = useState(false);
   const [loadingCourse, setLoadingCourse] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [showAddModal, setShowAddModal] = useState(false);
   const [rescanning, setRescanning] = useState(false);
+  const [pendingCourse, setPendingCourse] = useState<{ id: string; title: string; videoCount: number; resourceCount: number } | null>(null);
+  const [pendingName, setPendingName] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
   }, []);
 
-  // Apply theme class to <html>
   useEffect(() => {
     document.documentElement.classList.remove('dark', 'light');
     document.documentElement.classList.add(settings.theme);
@@ -69,7 +71,6 @@ export function App() {
       setSettings((prev) => ({
         ...prev,
         ...data.settings,
-        // Always ensure dark mode default if not explicitly light
         theme: data.settings?.theme === 'light' ? 'light' : 'dark',
       }));
     } catch (err) {
@@ -87,8 +88,8 @@ export function App() {
         const data = await api.getCourse(courseId);
         setActiveCourse(data.course);
         setCourseProgress(data.progress || {});
+        setNeedsReconnect(Boolean(data.needsReconnect));
 
-        // Determine which video to start: requested -> last watched -> first unwatched -> first video
         let targetId = requestedVideoId || null;
         if (targetId) {
           const exists = data.course.sections.some((s) =>
@@ -108,9 +109,7 @@ export function App() {
             }
           }
         }
-        if (!targetId) {
-          targetId = data.course.firstVideoId;
-        }
+        if (!targetId) targetId = data.course.firstVideoId;
 
         setActiveVideoId(targetId);
         const hash = targetId
@@ -130,7 +129,6 @@ export function App() {
     [notify]
   );
 
-  // Initial load + restore hash route
   useEffect(() => {
     loadCourses().then(() => {
       const route = parseHashRoute();
@@ -152,6 +150,89 @@ export function App() {
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, [loadCourses, openCourse]);
+
+  // Native OS folder picker (instant, zero custom browser modal!)
+  const handleAddCourse = async () => {
+    if (supportsDirectoryPicker()) {
+      try {
+        const res = await api.pickCourseFolder();
+        setCourses((prev) => {
+          const exists = prev.some((c) => c.id === res.summary.id);
+          return exists
+            ? prev.map((c) => (c.id === res.summary.id ? res.summary : c))
+            : [res.summary, ...prev];
+        });
+        setPendingName(res.summary.title);
+        setPendingCourse({
+          id: res.summary.id,
+          title: res.summary.title,
+          videoCount: res.summary.videoCount,
+          resourceCount: res.summary.resourceCount,
+        });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        notify(err instanceof Error ? err.message : 'Could not open folder');
+      }
+    } else {
+      fileInputRef.current?.click();
+    }
+  };
+
+  const handleFallbackFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    try {
+      const res = await api.addCourseFromFiles(files);
+      setCourses((prev) => {
+        const exists = prev.some((c) => c.id === res.summary.id);
+        return exists
+          ? prev.map((c) => (c.id === res.summary.id ? res.summary : c))
+          : [res.summary, ...prev];
+      });
+      setPendingName(res.summary.title);
+      setPendingCourse({
+        id: res.summary.id,
+        title: res.summary.title,
+        videoCount: res.summary.videoCount,
+        resourceCount: res.summary.resourceCount,
+      });
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not scan folder');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleConfirmPendingCourse = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!pendingCourse) return;
+    const trimmed = pendingName.trim();
+    const targetId = pendingCourse.id;
+    setPendingCourse(null);
+    if (trimmed && trimmed !== pendingCourse.title) {
+      await handleRenameCourse(targetId, trimmed);
+    } else {
+      notify(`Added "${pendingCourse.title}" (${pendingCourse.videoCount} videos)`);
+    }
+    openCourse(targetId);
+  };
+
+  const handleReconnect = async () => {
+    if (!activeCourse) return;
+    const hasHandle = await api.hasSavedHandle(activeCourse.id);
+    if (hasHandle) {
+      const ok = await api.reconnectCourse(activeCourse.id);
+      if (ok) {
+        setNeedsReconnect(false);
+        notify('Folder reconnected!');
+      } else {
+        notify('Permission denied — please allow folder access.');
+      }
+    } else {
+      // Browser without persistent handle: re-pick the folder
+      handleAddCourse();
+    }
+  };
 
   const handleGoHome = () => {
     setActiveCourse(null);
@@ -177,8 +258,7 @@ export function App() {
   }, []);
 
   const handleToggleTheme = () => {
-    const nextTheme = settings.theme === 'dark' ? 'light' : 'dark';
-    handleSettingsChange({ theme: nextTheme });
+    handleSettingsChange({ theme: settings.theme === 'dark' ? 'light' : 'dark' });
   };
 
   const handleProgressUpdate = useCallback(
@@ -201,21 +281,10 @@ export function App() {
         }
         return { ...prev, [videoId]: next };
       });
-
       api.saveProgress(videoId, payload).catch(() => {});
     },
     []
   );
-
-  const handleDurationsProbed = useCallback((durations: Record<string, number>) => {
-    setCourseProgress((prev) => {
-      const next = { ...prev };
-      for (const [vid, dur] of Object.entries(durations)) {
-        next[vid] = { ...(next[vid] || {}), duration: dur };
-      }
-      return next;
-    });
-  }, []);
 
   const handleRescanCourse = async (courseId: string) => {
     setRescanning(true);
@@ -225,6 +294,7 @@ export function App() {
       if (activeCourse?.id === courseId) {
         setActiveCourse(res.course);
         setCourseProgress(res.progress);
+        setNeedsReconnect(false);
       }
       notify(`Rescanned: ${res.summary.videoCount} videos, ${res.summary.resourceCount} resources`);
     } catch (err) {
@@ -251,7 +321,7 @@ export function App() {
       if (activeCourse?.id === courseId) {
         setActiveCourse({ ...activeCourse, title: newTitle, customTitle: newTitle });
       }
-      notify('Course renamed');
+      notify(`Renamed to "${newTitle}"`);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Rename failed');
     }
@@ -269,21 +339,22 @@ export function App() {
     }
   };
 
-  const handleCourseAdded = (summary: CourseSummary) => {
-    setCourses((prev) => {
-      const exists = prev.some((c) => c.id === summary.id);
-      return exists ? prev.map((c) => (c.id === summary.id ? summary : c)) : [summary, ...prev];
-    });
-    notify(`Added "${summary.title}" (${summary.videoCount} videos)`);
-    openCourse(summary.id);
-  };
-
   return (
     <div className="min-h-screen" style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}>
+      {/* Hidden native folder picker fallback for Firefox/Safari */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        webkitdirectory=""
+        multiple
+        className="hidden"
+        onChange={handleFallbackFilesSelected}
+      />
+
       <Navbar
         theme={settings.theme}
         onToggleTheme={handleToggleTheme}
-        onAddCourse={() => setShowAddModal(true)}
+        onAddCourse={handleAddCourse}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         activeCourseTitle={activeCourse?.title || null}
@@ -306,18 +377,20 @@ export function App() {
           settings={settings}
           activeVideoId={activeVideoId}
           searchQuery={searchQuery}
+          needsReconnect={needsReconnect}
+          onReconnect={handleReconnect}
           onSelectVideo={handleSelectVideo}
           onProgressUpdate={handleProgressUpdate}
           onSettingsChange={handleSettingsChange}
           onBulkProgress={handleBulkProgress}
-          onDurationsProbed={handleDurationsProbed}
+          onRenameCourse={(newTitle) => handleRenameCourse(activeCourse.id, newTitle)}
         />
       ) : (
         <Dashboard
           courses={courses}
           searchQuery={searchQuery}
           loading={loadingCourses}
-          onAddCourse={() => setShowAddModal(true)}
+          onAddCourse={handleAddCourse}
           onOpenCourse={openCourse}
           onRescanCourse={handleRescanCourse}
           onDeleteCourse={handleDeleteCourse}
@@ -325,13 +398,58 @@ export function App() {
         />
       )}
 
-      <AddCourseModal
-        open={showAddModal}
-        onClose={() => setShowAddModal(false)}
-        onAdded={handleCourseAdded}
-      />
+      {pendingCourse && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => handleConfirmPendingCourse()}
+        >
+          <form
+            onSubmit={handleConfirmPendingCourse}
+            onClick={(e) => e.stopPropagation()}
+            className="animate-modal-in w-full max-w-md rounded-2xl border p-5 shadow-2xl"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
+          >
+            <h3 className="text-base font-bold">Course Name</h3>
+            <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              Found {pendingCourse.videoCount} video{pendingCourse.videoCount !== 1 ? 's' : ''} and {pendingCourse.resourceCount} resource{pendingCourse.resourceCount !== 1 ? 's' : ''}. Keep the folder name or enter a custom course name:
+            </p>
+            <input
+              autoFocus
+              type="text"
+              value={pendingName}
+              onChange={(e) => setPendingName(e.target.value)}
+              placeholder="e.g. AI Engineering Bootcamp"
+              className="mt-4 h-10 w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[#ff0033]"
+              style={{
+                backgroundColor: 'var(--bg-app)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const id = pendingCourse.id;
+                  setPendingCourse(null);
+                  openCourse(id);
+                }}
+                className="h-9 rounded-full px-4 text-xs font-medium hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Skip
+              </button>
+              <button
+                type="submit"
+                className="h-9 rounded-full bg-[#ff0033] px-5 text-xs font-semibold text-white hover:bg-[#e6002e]"
+              >
+                Save &amp; Start Watching
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
-      {/* Toast Notification */}
       {toast && (
         <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full border border-white/15 bg-zinc-900/95 px-5 py-2.5 text-xs font-medium text-white shadow-2xl backdrop-blur-md">
           {toast}

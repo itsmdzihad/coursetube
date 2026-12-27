@@ -1,117 +1,53 @@
-import type {
-  AppSettings,
-  Course,
-  CourseSummary,
-  FsBrowseResponse,
-  FsRoot,
-  VideoProgress,
-} from './types';
+import { browserMode } from './browserMode';
+import type { AppSettings, VideoProgress } from './types';
 
-async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
-    ...options,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
-  }
-  return data as T;
-}
-
+/**
+ * Unified API powered by the native OS folder picker (File System Access API
+ * with <input webkitdirectory> fallback) and persistent IndexedDB storage.
+ * Works identically on Vercel, any static host, and localhost with zero setup.
+ */
 export const api = {
-  getCourses: () =>
-    requestJson<{ courses: CourseSummary[]; settings: AppSettings }>('/api/courses'),
+  pickCourseFolder: (customTitle?: string) =>
+    browserMode.pickAndAddCourseWithDirectoryPicker(customTitle),
 
-  addCourse: (rootPath: string, customTitle?: string) =>
-    requestJson<{ course: Course; summary: CourseSummary }>('/api/courses', {
-      method: 'POST',
-      body: JSON.stringify({ rootPath, customTitle }),
-    }),
+  addCourseFromFiles: (files: FileList, customTitle?: string) =>
+    browserMode.addCourseFromFileList(files, customTitle),
 
-  getCourse: (courseId: string) =>
-    requestJson<{
-      course: Course;
-      summary: CourseSummary;
-      progress: Record<string, VideoProgress>;
-      settings: AppSettings;
-    }>(`/api/courses/${encodeURIComponent(courseId)}`),
+  getCourses: () => browserMode.getCourses(),
 
-  rescanCourse: (courseId: string) =>
-    requestJson<{
-      course: Course;
-      summary: CourseSummary;
-      progress: Record<string, VideoProgress>;
-    }>(`/api/courses/${encodeURIComponent(courseId)}/rescan`, { method: 'POST' }),
+  getCourse: (courseId: string) => browserMode.getCourse(courseId),
+
+  reconnectCourse: (courseId: string) => browserMode.reconnectCourse(courseId),
+
+  hasSavedHandle: (courseId: string) => browserMode.hasSavedHandle(courseId),
+
+  rescanCourse: (courseId: string) => browserMode.rescanCourse(courseId),
 
   renameCourse: (courseId: string, title: string) =>
-    requestJson<{ summary: CourseSummary }>(`/api/courses/${encodeURIComponent(courseId)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ title }),
-    }),
+    browserMode.renameCourse(courseId, title),
 
-  deleteCourse: (courseId: string) =>
-    requestJson<{ ok: boolean }>(`/api/courses/${encodeURIComponent(courseId)}`, {
-      method: 'DELETE',
-    }),
+  deleteCourse: (courseId: string) => browserMode.deleteCourse(courseId),
 
   bulkProgress: (courseId: string, action: 'mark_all_watched' | 'reset_all') =>
-    requestJson<{
-      summary: CourseSummary;
-      progress: Record<string, VideoProgress>;
-    }>(`/api/courses/${encodeURIComponent(courseId)}/bulk-progress`, {
-      method: 'POST',
-      body: JSON.stringify({ action }),
-    }),
+    browserMode.bulkProgress(courseId, action),
 
   saveProgress: (videoId: string, payload: Partial<VideoProgress>) =>
-    requestJson<{ videoId: string; progress: VideoProgress }>(
-      `/api/progress/${encodeURIComponent(videoId)}`,
-      {
-        method: 'PUT',
-        body: JSON.stringify(payload),
-      }
-    ),
+    browserMode.saveProgress(videoId, payload),
 
-  probeDurations: (courseId: string, videoIds: string[]) =>
-    requestJson<{ durations: Record<string, number> }>(
-      `/api/courses/${encodeURIComponent(courseId)}/probe-durations`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ videoIds }),
-      }
-    ),
+  saveSettings: (patch: Partial<AppSettings>) => browserMode.saveSettings(patch),
 
-  saveSettings: (patch: Partial<AppSettings>) =>
-    requestJson<{ settings: AppSettings }>('/api/settings', {
-      method: 'PUT',
-      body: JSON.stringify(patch),
-    }),
+  getStreamUrl: (courseId: string, videoId: string) =>
+    browserMode.getStreamUrl(courseId, videoId),
 
-  getFsRoots: () => requestJson<{ roots: FsRoot[] }>('/api/fs/roots'),
+  getCoverUrlSync: (courseId: string, coverRelPath?: string | null) =>
+    browserMode.getCoverUrlSync(courseId, coverRelPath),
 
-  browseFs: (dirPath?: string) =>
-    requestJson<FsBrowseResponse>(
-      `/api/fs/browse${dirPath ? `?path=${encodeURIComponent(dirPath)}` : ''}`
-    ),
+  getSubtitleUrl: (courseId: string, subId: string) =>
+    browserMode.getSubtitleUrl(courseId, subId),
+
+  getResourceUrl: (courseId: string, resourceId: string) =>
+    browserMode.getResourceUrl(courseId, resourceId),
 
   previewResource: (courseId: string, resourceId: string) =>
-    requestJson<{ truncated: boolean; content: string; size: number }>(
-      `/api/resource/${encodeURIComponent(courseId)}/${encodeURIComponent(resourceId)}/preview`
-    ),
-
-  streamUrl: (courseId: string, videoId: string) =>
-    `/api/stream/${encodeURIComponent(courseId)}/${encodeURIComponent(videoId)}`,
-
-  thumbnailUrl: (courseId: string, videoId: string) =>
-    `/api/thumbnail/${encodeURIComponent(courseId)}/${encodeURIComponent(videoId)}`,
-
-  coverUrl: (courseId: string) =>
-    `/api/cover/${encodeURIComponent(courseId)}`,
-
-  subtitleUrl: (courseId: string, subId: string) =>
-    `/api/subtitle/${encodeURIComponent(courseId)}/${encodeURIComponent(subId)}`,
-
-  resourceUrl: (courseId: string, resourceId: string, download = false) =>
-    `/api/resource/${encodeURIComponent(courseId)}/${encodeURIComponent(resourceId)}${download ? '?download=1' : ''}`,
+    browserMode.previewResource(courseId, resourceId),
 };

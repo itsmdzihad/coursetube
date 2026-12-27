@@ -23,6 +23,8 @@ import {
   RotateCcw,
   CheckCheck,
   StickyNote,
+  Pencil,
+  Film,
   X,
 } from 'lucide-react';
 import { api } from '../api';
@@ -44,11 +46,13 @@ interface CoursePlayerViewProps {
   settings: AppSettings;
   activeVideoId: string;
   searchQuery: string;
+  needsReconnect: boolean;
+  onReconnect: () => void;
   onSelectVideo: (videoId: string) => void;
   onProgressUpdate: (videoId: string, payload: Partial<VideoProgress>, immediate?: boolean) => void;
   onSettingsChange: (patch: Partial<AppSettings>) => void;
   onBulkProgress: (action: 'mark_all_watched' | 'reset_all') => Promise<void>;
-  onDurationsProbed: (durations: Record<string, number>) => void;
+  onRenameCourse: (newTitle: string) => Promise<void>;
 }
 
 const ResourceIcon: React.FC<{ category: ResourceItem['category'] }> = ({ category }) => {
@@ -81,11 +85,13 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
   settings,
   activeVideoId,
   searchQuery,
+  needsReconnect,
+  onReconnect,
   onSelectVideo,
   onProgressUpdate,
   onSettingsChange,
   onBulkProgress,
-  onDurationsProbed,
+  onRenameCourse,
 }) => {
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
   const [filterMode, setFilterMode] = useState<'all' | 'unwatched' | 'watched'>('all');
@@ -95,6 +101,8 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [noteText, setNoteText] = useState('');
   const [noteSavedFlag, setNoteSavedFlag] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState(course.title);
 
   const flatVideos = useMemo(() => {
     const list: VideoItem[] = [];
@@ -117,43 +125,20 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
   const activeProgress = activeVideo ? progress[activeVideo.id] : undefined;
   const isCompleted = Boolean(activeProgress?.completed);
 
-  // Sync note draft when switching videos
   useEffect(() => {
     setNoteText(activeVideo ? progress[activeVideo.id]?.notes || '' : '');
     setNoteSavedFlag(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeVideo?.id]);
 
-  // Auto-expand the section containing the active video (and first few sections on mount)
+  useEffect(() => {
+    setRenameValue(course.title);
+  }, [course.title]);
+
   useEffect(() => {
     if (!activeVideo) return;
-    setExpandedSections((prev) => ({
-      ...prev,
-      [activeVideo.sectionId]: true,
-    }));
+    setExpandedSections((prev) => ({ ...prev, [activeVideo.sectionId]: true }));
   }, [activeVideo]);
-
-  // Background lazy duration probing via ffprobe (batches of 20)
-  useEffect(() => {
-    const missing = flatVideos
-      .filter((v) => !progress[v.id]?.duration)
-      .map((v) => v.id)
-      .slice(0, 20);
-    if (missing.length === 0) return;
-
-    const timer = window.setTimeout(() => {
-      api.probeDurations(course.id, missing)
-        .then((res) => {
-          if (Object.keys(res.durations).length > 0) {
-            onDurationsProbed(res.durations);
-          }
-        })
-        .catch(() => {});
-    }, 400);
-
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [course.id]);
 
   const allCourseResources = useMemo(() => {
     const list: Array<{ resource: ResourceItem; sectionTitle: string }> = [];
@@ -169,7 +154,6 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
     if (!activeVideo) return [];
     const directIds = new Set((activeVideo.resources || []).map((r) => r.id));
     const secResources = activeSection?.resources || [];
-    // Show matched video resources first, then remaining section resources
     return [
       ...(activeVideo.resources || []),
       ...secResources.filter((r) => !directIds.has(r.id)),
@@ -188,10 +172,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
           if (filterMode === 'watched' && !done) return false;
           if (filterMode === 'unwatched' && done) return false;
           if (!q) return true;
-          return (
-            v.title.toLowerCase().includes(q) ||
-            sec.title.toLowerCase().includes(q)
-          );
+          return v.title.toLowerCase().includes(q) || sec.title.toLowerCase().includes(q);
         });
         const matchingResources = q
           ? sec.resources.filter((r) => r.fileName.toLowerCase().includes(q))
@@ -203,11 +184,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
 
   const toggleWatched = () => {
     if (!activeVideo) return;
-    onProgressUpdate(
-      activeVideo.id,
-      { completed: !isCompleted },
-      true
-    );
+    onProgressUpdate(activeVideo.id, { completed: !isCompleted }, true);
   };
 
   const handleSaveNotes = () => {
@@ -215,6 +192,25 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
     onProgressUpdate(activeVideo.id, { notes: noteText }, true);
     setNoteSavedFlag(true);
     window.setTimeout(() => setNoteSavedFlag(false), 1800);
+  };
+
+  const handleDownloadResource = async (res: ResourceItem) => {
+    const url = await api.getResourceUrl(course.id, res.id);
+    if (!url) {
+      onReconnect();
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = res.fileName;
+    a.click();
+  };
+
+  const handleRenameSubmit = async () => {
+    if (renameValue.trim() && renameValue.trim() !== course.title) {
+      await onRenameCourse(renameValue.trim());
+    }
+    setRenaming(false);
   };
 
   if (!activeVideo) {
@@ -263,7 +259,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
       } gap-5`}
       onClick={() => showBulkMenu && setShowBulkMenu(false)}
     >
-      {/* MAIN COLUMN: Player + Meta + Resources/Notes */}
+      {/* MAIN COLUMN */}
       <div className="min-w-0">
         <VideoPlayer
           courseId={course.id}
@@ -276,6 +272,8 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
           muted={settings.muted}
           autoplay={settings.autoplay}
           theaterMode={settings.theaterMode}
+          needsReconnect={needsReconnect}
+          onReconnect={onReconnect}
           onPlaybackRateChange={(rate) => onSettingsChange({ playbackRate: rate })}
           onVolumeChange={(volume, muted) => onSettingsChange({ volume, muted })}
           onAutoplayChange={(autoplay) => onSettingsChange({ autoplay })}
@@ -284,7 +282,6 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
           onSelectVideo={onSelectVideo}
         />
 
-        {/* Video Info & Action Bar */}
         <div className="mt-4">
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
             <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5" style={{ backgroundColor: 'var(--bg-elevated)' }}>
@@ -292,9 +289,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
               {activeVideo.sectionTitle}
             </span>
             <span>•</span>
-            <span>
-              Lesson {activeVideo.index + 1} of {flatVideos.length}
-            </span>
+            <span>Lesson {activeVideo.index + 1} of {flatVideos.length}</span>
             <span>•</span>
             <span>{formatBytes(activeVideo.size)}</span>
           </div>
@@ -303,7 +298,6 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
             {activeVideo.title}
           </h1>
 
-          {/* Action Buttons Row */}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -340,10 +334,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                 onClick={() => prevVideo && onSelectVideo(prevVideo.id)}
                 disabled={!prevVideo}
                 className="flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  borderColor: 'var(--border-subtle)',
-                }}
+                style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
               >
                 <SkipBack className="h-3.5 w-3.5" />
                 Previous
@@ -359,36 +350,28 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setShowShortcuts(true)}
-                title="Keyboard Shortcuts"
-                className="flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                <Keyboard className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Shortcuts</span>
-              </button>
-            </div>
+            <button
+              onClick={() => setShowShortcuts(true)}
+              title="Keyboard Shortcuts"
+              className="flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Shortcuts</span>
+            </button>
           </div>
         </div>
 
-        {/* Tabs: Module Resources / All Resources / Video Notes */}
+        {/* Tabs */}
         <div
           className="mt-5 overflow-hidden rounded-2xl border"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-subtle)',
-          }}
+          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
         >
-          <div
-            className="flex items-center gap-1 overflow-x-auto border-b px-3 pt-2"
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
+          <div className="flex items-center gap-1 overflow-x-auto border-b px-3 pt-2" style={{ borderColor: 'var(--border-subtle)' }}>
             <button
               onClick={() => setActiveTab('resources')}
               className={`flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-semibold transition-colors ${
@@ -436,10 +419,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                     <div
                       key={res.id}
                       className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition-colors hover:bg-[var(--bg-hover)]"
-                      style={{
-                        backgroundColor: 'var(--bg-elevated)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
+                      style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
                     >
                       <button
                         onClick={() => setPreviewResource(res)}
@@ -462,13 +442,13 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </button>
-                        <a
-                          href={api.resourceUrl(course.id, res.id, true)}
+                        <button
+                          onClick={() => handleDownloadResource(res)}
                           title="Download"
                           className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--bg-active)]"
                         >
                           <Download className="h-3.5 w-3.5" />
-                        </a>
+                        </button>
                       </div>
                     </div>
                   ))}
@@ -487,10 +467,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                     <div
                       key={resource.id}
                       className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition-colors hover:bg-[var(--bg-hover)]"
-                      style={{
-                        backgroundColor: 'var(--bg-elevated)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
+                      style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
                     >
                       <button
                         onClick={() => setPreviewResource(resource)}
@@ -511,12 +488,12 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </button>
-                        <a
-                          href={api.resourceUrl(course.id, resource.id, true)}
+                        <button
+                          onClick={() => handleDownloadResource(resource)}
                           className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--bg-active)]"
                         >
                           <Download className="h-3.5 w-3.5" />
-                        </a>
+                        </button>
                       </div>
                     </div>
                   ))}
@@ -531,7 +508,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                   onChange={(e) => setNoteText(e.target.value)}
                   onBlur={handleSaveNotes}
                   rows={5}
-                  placeholder="Write your notes or key timestamps for this lecture... (auto-saves locally)"
+                  placeholder="Write your notes or key timestamps for this lecture... (auto-saves in your browser)"
                   className="w-full rounded-xl border p-3 text-sm outline-none focus:border-[#ff0033]"
                   style={{
                     backgroundColor: 'var(--bg-app)',
@@ -541,7 +518,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                 />
                 <div className="mt-2 flex items-center justify-between">
                   <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                    {noteSavedFlag ? '✓ Saved!' : 'Saved per video in data/store.json'}
+                    {noteSavedFlag ? '✓ Saved!' : 'Saved locally per video in IndexedDB'}
                   </span>
                   <button
                     onClick={handleSaveNotes}
@@ -556,24 +533,50 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
         </div>
       </div>
 
-      {/* RIGHT COLUMN: Playlist / Course Content Sidebar */}
+      {/* RIGHT COLUMN: Playlist Sidebar */}
       <aside
         className={`flex flex-col overflow-hidden rounded-2xl border ${
           settings.theaterMode ? 'mt-5 max-h-[600px]' : 'lg:sticky lg:top-[72px] lg:h-[calc(100vh-92px)]'
         }`}
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-subtle)',
-        }}
+        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
       >
-        {/* Sidebar Header */}
-        <div
-          className="border-b p-4"
-          style={{ borderColor: 'var(--border-subtle)' }}
-        >
+        <div className="border-b p-4" style={{ borderColor: 'var(--border-subtle)' }}>
           <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h2 className="truncate text-sm font-bold">{course.title}</h2>
+            <div className="min-w-0 flex-1">
+              {renaming ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleRenameSubmit();
+                  }}
+                >
+                  <input
+                    autoFocus
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    onBlur={handleRenameSubmit}
+                    className="h-7 w-full rounded border px-2 text-sm font-bold outline-none focus:border-[#ff0033]"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-strong)',
+                    }}
+                  />
+                </form>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <h2 className="truncate text-sm font-bold">{course.title}</h2>
+                  <button
+                    onClick={() => {
+                      setRenameValue(course.title);
+                      setRenaming(true);
+                    }}
+                    title="Rename course (custom name)"
+                    className="shrink-0 rounded p-1 opacity-60 transition-opacity hover:bg-[var(--bg-hover)] hover:opacity-100"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
               <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                 {watchedCount} / {flatVideos.length} watched ({coursePct}%)
               </p>
@@ -592,12 +595,20 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
               {showBulkMenu && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 z-20 mt-1 w-44 overflow-hidden rounded-xl border py-1 shadow-xl"
-                  style={{
-                    backgroundColor: 'var(--bg-elevated)',
-                    borderColor: 'var(--border-strong)',
-                  }}
+                  className="absolute right-0 z-20 mt-1 w-48 overflow-hidden rounded-xl border py-1 shadow-xl"
+                  style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
                 >
+                  <button
+                    onClick={() => {
+                      setShowBulkMenu(false);
+                      setRenameValue(course.title);
+                      setRenaming(true);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--bg-hover)]"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Rename course
+                  </button>
                   <button
                     onClick={() => {
                       setShowBulkMenu(false);
@@ -623,11 +634,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
             </div>
           </div>
 
-          {/* Course Progress Bar */}
-          <div
-            className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full"
-            style={{ backgroundColor: 'var(--bg-elevated)' }}
-          >
+          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bg-elevated)' }}>
             <div
               className={`h-full rounded-full transition-all duration-500 ${
                 coursePct === 100 ? 'bg-emerald-500' : 'bg-[#ff0033]'
@@ -636,7 +643,6 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
             />
           </div>
 
-          {/* Filter Pills */}
           <div className="mt-3 flex gap-1.5">
             {(['all', 'unwatched', 'watched'] as const).map((mode) => {
               const active = filterMode === mode;
@@ -649,10 +655,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                   }`}
                   style={
                     !active
-                      ? {
-                          backgroundColor: 'var(--bg-elevated)',
-                          color: 'var(--text-secondary)',
-                        }
+                      ? { backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }
                       : undefined
                   }
                 >
@@ -663,7 +666,6 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
           </div>
         </div>
 
-        {/* Collapsible Sections & Videos */}
         <div className="flex-1 overflow-y-auto p-2">
           {filteredSections.length === 0 ? (
             <p className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -685,11 +687,8 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                       borderColor: secDone ? 'var(--watched-border)' : 'var(--border-subtle)',
                     }}
                   >
-                    {/* Section Accordion Header */}
                     <button
-                      onClick={() =>
-                        setExpandedSections((prev) => ({ ...prev, [sec.id]: !isOpen }))
-                      }
+                      onClick={() => setExpandedSections((prev) => ({ ...prev, [sec.id]: !isOpen }))}
                       className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
                     >
                       <div className="flex min-w-0 items-center gap-2">
@@ -715,12 +714,8 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                       {secDone && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />}
                     </button>
 
-                    {/* Videos inside section */}
                     {isOpen && (
-                      <div
-                        className="space-y-1 border-t p-1.5"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                      >
+                      <div className="space-y-1 border-t p-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
                         {sec.videos.map((v) => {
                           const p = progress[v.id];
                           const done = Boolean(p?.completed);
@@ -738,31 +733,22 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                                   : 'hover:bg-[var(--bg-hover)]'
                               }`}
                             >
-                              {/* Thumbnail */}
                               <button
                                 onClick={() => onSelectVideo(v.id)}
-                                className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-md bg-zinc-900"
+                                className="relative flex aspect-video w-16 shrink-0 items-center justify-center overflow-hidden rounded-md bg-zinc-900"
                               >
-                                <img
-                                  src={api.thumbnailUrl(course.id, v.id)}
-                                  alt=""
-                                  loading="lazy"
-                                  onError={(e) => {
-                                    (e.currentTarget as HTMLImageElement).style.display = 'none';
-                                  }}
-                                  className="h-full w-full object-cover"
-                                />
-                                {isCurrent && (
-                                  <div className="absolute inset-0 flex items-center justify-center bg-black/45">
-                                    <Play className="h-4 w-4 fill-white text-white" />
-                                  </div>
+                                {isCurrent ? (
+                                  <Play className="h-4 w-4 fill-[#ff0033] text-[#ff0033]" />
+                                ) : done ? (
+                                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                                ) : (
+                                  <Film className="h-4 w-4 text-zinc-500" />
                                 )}
                                 {p?.duration && p.duration > 0 && (
-                                  <span className="absolute right-1 bottom-1 rounded bg-black/80 px-1 py-[1px] font-mono text-[9px] font-medium text-white">
+                                  <span className="absolute right-0.5 bottom-0.5 rounded bg-black/80 px-1 py-[1px] font-mono text-[8px] font-medium text-white">
                                     {formatTime(p.duration)}
                                   </span>
                                 )}
-                                {/* Red/Green watch progress bar */}
                                 {pct > 0 && (
                                   <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/25">
                                     <div
@@ -773,11 +759,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                                 )}
                               </button>
 
-                              {/* Text */}
-                              <button
-                                onClick={() => onSelectVideo(v.id)}
-                                className="min-w-0 flex-1 text-left"
-                              >
+                              <button onClick={() => onSelectVideo(v.id)} className="min-w-0 flex-1 text-left">
                                 <p
                                   className={`line-clamp-2 text-xs leading-snug ${
                                     isCurrent
@@ -792,9 +774,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                                 <p className="mt-0.5 flex items-center gap-1.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
                                   <span>#{v.index + 1}</span>
                                   {!done && p?.currentTime && p.currentTime > 3 && (
-                                    <span className="text-amber-400">
-                                      • {formatTime(p.currentTime)}
-                                    </span>
+                                    <span className="text-amber-400">• {formatTime(p.currentTime)}</span>
                                   )}
                                   {v.resources?.length > 0 && (
                                     <span className="inline-flex items-center gap-0.5">
@@ -804,7 +784,6 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                                 </p>
                               </button>
 
-                              {/* Quick watched checkmark toggle */}
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -832,14 +811,12 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
         </div>
       </aside>
 
-      {/* Resource Preview Modal */}
       <ResourcePreviewModal
         courseId={course.id}
         resource={previewResource}
         onClose={() => setPreviewResource(null)}
       />
 
-      {/* Keyboard Shortcuts Modal */}
       {showShortcuts && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"

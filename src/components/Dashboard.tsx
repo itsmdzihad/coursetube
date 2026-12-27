@@ -36,14 +36,13 @@ interface DashboardProps {
 }
 
 const CourseCover: React.FC<{ course: CourseSummary }> = ({ course }) => {
-  const [imgFailed, setImgFailed] = useState(false);
+  const coverUrl = api.getCoverUrlSync(course.id, course.coverRelPath);
 
-  if (!imgFailed) {
+  if (coverUrl) {
     return (
       <img
-        src={api.coverUrl(course.id)}
+        src={coverUrl}
         alt={course.title}
-        onError={() => setImgFailed(true)}
         className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
         loading="lazy"
       />
@@ -88,7 +87,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const totalWatched = courses.reduce((sum, c) => sum + c.watchedCount, 0);
   const overallPct = totalVideos > 0 ? Math.round((totalWatched / totalVideos) * 100) : 0;
 
-  // Most recently watched video across all courses for "Continue Watching"
   const continueCourse = courses
     .filter((c) => c.lastWatched)
     .sort((a, b) =>
@@ -192,22 +190,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   onClick={() =>
                     onOpenCourse(continueCourse.id, continueCourse.lastWatched!.videoId)
                   }
-                  className="relative aspect-video w-full shrink-0 overflow-hidden bg-black md:w-80 lg:w-96"
+                  className={`relative aspect-video w-full shrink-0 overflow-hidden bg-gradient-to-br md:w-80 lg:w-96 ${getCourseGradient(
+                    continueCourse.id
+                  )}`}
                 >
-                  <img
-                    src={api.thumbnailUrl(continueCourse.id, continueCourse.lastWatched.videoId)}
-                    alt={continueCourse.lastWatched.videoTitle}
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).style.display = 'none';
-                    }}
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/35 transition-colors group-hover:bg-black/20">
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/25 transition-colors group-hover:bg-black/15">
                     <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#ff0033] text-white shadow-xl transition-transform group-hover:scale-110">
                       <Play className="ml-0.5 h-6 w-6 fill-white" />
                     </span>
                   </div>
-                  {/* Progress bar */}
                   {continueCourse.lastWatched.duration > 0 && (
                     <div className="absolute inset-x-0 bottom-0 h-1.5 bg-white/25">
                       <div
@@ -313,14 +304,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     >
                       <CourseCover course={course} />
 
-                      {/* Hover play button */}
                       <div className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors duration-200 group-hover:bg-black/40">
                         <span className="flex h-12 w-12 scale-90 items-center justify-center rounded-full bg-[#ff0033] text-white opacity-0 shadow-lg transition-all duration-200 group-hover:scale-100 group-hover:opacity-100">
                           <Play className="ml-0.5 h-5 w-5 fill-white" />
                         </span>
                       </div>
 
-                      {/* Badges */}
                       <div className="absolute right-2.5 bottom-2.5 flex items-center gap-1.5">
                         {isComplete && (
                           <span className="flex items-center gap-1 rounded-md bg-emerald-600/95 px-1.5 py-0.5 text-[11px] font-semibold text-white shadow">
@@ -332,7 +321,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         </span>
                       </div>
 
-                      {/* Bottom YouTube-style completion progress bar */}
                       <div className="absolute inset-x-0 bottom-0 h-1 bg-white/20">
                         <div
                           className={`h-full transition-all duration-500 ${
@@ -432,7 +420,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         </div>
                       </div>
 
-                      {/* Meta stats */}
                       <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                         <span className="inline-flex items-center gap-1">
                           <FolderTree className="h-3 w-3" /> {course.sectionCount} modules
@@ -450,7 +437,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         )}
                       </div>
 
-                      {/* Progress footer */}
                       <div className="mt-auto pt-3.5">
                         <div className="mb-1 flex items-center justify-between text-[11px] font-medium">
                           <span
@@ -477,7 +463,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 );
               })}
 
-              {/* Add Course Tile */}
               <button
                 onClick={onAddCourse}
                 className="flex min-h-[260px] flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed p-6 transition-all hover:border-[#ff0033] hover:bg-[#ff0033]/5"
