@@ -1,0 +1,158 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: 'Inter', 'Hind Siliguri', ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+/* CSS variables for crisp YouTube Dark (default) and optional Light theme */
+:root,
+html.dark {
+  --bg-app: #0f0f0f;
+  --bg-surface: #181818;
+  --bg-elevated: #212121;
+  --bg-hover: #2a2a2a;
+  --bg-active: #333333;
+  --bg-overlay: rgba(15, 15, 15, 0.85);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f1f1f1;
+  --text-secondary: #aaaaaa;
+  --text-muted: #717171;
+  --accent: #ff0033;
+  --accent-hover: #e6002e;
+  --accent-soft: rgba(255, 0, 51, 0.14);
+  --watched: #22c55e;
+  --watched-soft: rgba(34, 197, 94, 0.14);
+  --watched-border: rgba(34, 197, 94, 0.35);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.22);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.38);
+  color-scheme: dark;
+}
+
+html.light {
+  --bg-app: #f9f9f9;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f2f2f2;
+  --bg-hover: #e5e5e5;
+  --bg-active: #d9d9d9;
+  --bg-overlay: rgba(255, 255, 255, 0.88);
+  --border-subtle: rgba(0, 0, 0, 0.09);
+  --border-strong: rgba(0, 0, 0, 0.18);
+  --text-primary: #0f0f0f;
+  --text-secondary: #606060;
+  --text-muted: #888888;
+  --accent: #ff0033;
+  --accent-hover: #d9002b;
+  --accent-soft: rgba(255, 0, 51, 0.1);
+  --watched: #16a34a;
+  --watched-soft: rgba(22, 163, 74, 0.1);
+  --watched-border: rgba(22, 163, 74, 0.3);
+  --scrollbar-thumb: rgba(0, 0, 0, 0.22);
+  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.38);
+  color-scheme: light;
+}
+
+html,
+body {
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  min-height: 100vh;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+/* Range input styling for YouTube-like seek & volume sliders */
+input[type='range'].yt-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].yt-slider:focus {
+  outline: none;
+}
+
+input[type='range'].yt-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+}
+
+input[type='range'].yt-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 12px;
+  width: 12px;
+  border-radius: 9999px;
+  background: #ffffff;
+  margin-top: -4px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  transition: transform 120ms ease;
+}
+
+input[type='range'].yt-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.2);
+}
+
+/* Subtitle cue styling */
+video::cue {
+  background: rgba(8, 8, 8, 0.78);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 1.05em;
+  line-height: 1.4;
+  border-radius: 4px;
+}
+
+/* Subtle keyframes for player feedback overlays */
+@keyframes pulseFade {
+  0% {
+    opacity: 0;
+    transform: scale(0.78);
+  }
+  25% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+
+.animate-pulse-fade {
+  animation: pulseFade 550ms ease-out forwards;
+}
+
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-modal-in {
+  animation: modalIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
