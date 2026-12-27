@@ -121,6 +121,7 @@ export interface AppSettings {
   muted: boolean;
   autoplay: boolean;
   theaterMode: boolean;
+  preservesPitch?: boolean;
   theme: 'dark' | 'light';
   sortMode: 'natural';
 }

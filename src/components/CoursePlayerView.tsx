@@ -272,12 +272,14 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
           muted={settings.muted}
           autoplay={settings.autoplay}
           theaterMode={settings.theaterMode}
+          preservesPitch={settings.preservesPitch !== false}
           needsReconnect={needsReconnect}
           onReconnect={onReconnect}
           onPlaybackRateChange={(rate) => onSettingsChange({ playbackRate: rate })}
           onVolumeChange={(volume, muted) => onSettingsChange({ volume, muted })}
           onAutoplayChange={(autoplay) => onSettingsChange({ autoplay })}
           onTheaterModeChange={(theaterMode) => onSettingsChange({ theaterMode })}
+          onPreservesPitchChange={(preservesPitch) => onSettingsChange({ preservesPitch })}
           onProgressUpdate={onProgressUpdate}
           onSelectVideo={onSelectVideo}
         />
@@ -848,6 +850,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                 ['F', 'Fullscreen'],
                 ['T', 'Theater mode'],
                 ['C', 'Toggle subtitles'],
+                ['S', 'Re-sync audio & video (fixes 2x/3x drift)'],
                 ['0 – 9', 'Jump to 0% – 90%'],
               ].map(([keys, desc]) => (
                 <div key={keys} className="flex items-center justify-between rounded-lg px-2 py-1.5" style={{ backgroundColor: 'var(--bg-elevated)' }}>

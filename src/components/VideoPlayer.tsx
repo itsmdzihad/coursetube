@@ -15,6 +15,7 @@ import {
   Settings,
   RotateCcw,
   RotateCw,
+  RefreshCw,
   Check,
   X,
   FolderOpen,
@@ -24,6 +25,16 @@ import type { VideoItem, VideoProgress } from '../types';
 import { formatTime } from '../utils';
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+
+function applyPreservesPitch(el: HTMLVideoElement, preserve: boolean) {
+  el.preservesPitch = preserve;
+  const legacy = el as HTMLVideoElement & {
+    mozPreservesPitch?: boolean;
+    webkitPreservesPitch?: boolean;
+  };
+  if ('mozPreservesPitch' in legacy) legacy.mozPreservesPitch = preserve;
+  if ('webkitPreservesPitch' in legacy) legacy.webkitPreservesPitch = preserve;
+}
 
 interface VideoPlayerProps {
   courseId: string;
@@ -36,12 +47,14 @@ interface VideoPlayerProps {
   muted: boolean;
   autoplay: boolean;
   theaterMode: boolean;
+  preservesPitch?: boolean;
   needsReconnect?: boolean;
   onReconnect?: () => void;
   onPlaybackRateChange: (rate: number) => void;
   onVolumeChange: (volume: number, muted: boolean) => void;
   onAutoplayChange: (autoplay: boolean) => void;
   onTheaterModeChange: (theater: boolean) => void;
+  onPreservesPitchChange?: (preserve: boolean) => void;
   onProgressUpdate: (videoId: string, payload: Partial<VideoProgress>, immediate?: boolean) => void;
   onSelectVideo: (videoId: string) => void;
 }
@@ -57,12 +70,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   muted,
   autoplay,
   theaterMode,
+  preservesPitch = true,
   needsReconnect,
   onReconnect,
   onPlaybackRateChange,
   onVolumeChange,
   onAutoplayChange,
   onTheaterModeChange,
+  onPreservesPitchChange,
   onProgressUpdate,
   onSelectVideo,
 }) => {
@@ -75,6 +90,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const currentTimeRef = useRef<number>(0);
   const durationRef = useRef<number>(0);
   const activeVideoIdRef = useRef<string>(video.id);
+  const stallStartedAtRef = useRef<number | null>(null);
+  const lastResyncAtRef = useRef<number>(0);
+  const lastDroppedFramesRef = useRef<number>(0);
+  const prevRateRef = useRef<number>(playbackRate);
+  const prevPitchRef = useRef<boolean>(preservesPitch);
 
   const [streamSrc, setStreamSrc] = useState<string | null>(null);
   const [subtitleTracks, setSubtitleTracks] = useState<Array<{ id: string; label: string; src: string }>>([]);
@@ -91,16 +111,41 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [showSubMenu, setShowSubMenu] = useState(false);
   const [activeSubId, setActiveSubId] = useState<string | null>(null);
   const [resumedNotice, setResumedNotice] = useState<number | null>(null);
-  const [feedback, setFeedback] = useState<{ id: number; type: 'play' | 'pause' | 'back' | 'fwd' | 'speed'; text?: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ id: number; type: 'play' | 'pause' | 'back' | 'fwd' | 'speed' | 'sync'; text?: string } | null>(null);
   const [upNextCountdown, setUpNextCountdown] = useState<number | null>(null);
   const [videoError, setVideoError] = useState<string | null>(null);
   const [isBuffering, setIsBuffering] = useState(false);
 
   activeVideoIdRef.current = video.id;
 
-  const flashFeedback = useCallback((type: 'play' | 'pause' | 'back' | 'fwd' | 'speed', text?: string) => {
+  const flashFeedback = useCallback((type: 'play' | 'pause' | 'back' | 'fwd' | 'speed' | 'sync', text?: string) => {
     setFeedback({ id: Date.now() + Math.random(), type, text });
   }, []);
+
+  /**
+   * Flush Chromium's audio WSOLA time-stretcher & video decoder queues back
+   * into exact PTS lockstep by micro-seeking to the current timestamp.
+   */
+  const resyncAV = useCallback((silent = false) => {
+    const el = videoRef.current;
+    if (!el || !el.duration || el.readyState < 2) return;
+    const now = Date.now();
+    if (silent && now - lastResyncAtRef.current < 12000) return;
+    lastResyncAtRef.current = now;
+
+    const target = el.currentTime;
+    const wasPlaying = !el.paused;
+    el.currentTime = Math.max(0, Math.min(el.duration, target));
+    el.defaultPlaybackRate = playbackRate;
+    el.playbackRate = playbackRate;
+    applyPreservesPitch(el, preservesPitch);
+    if (wasPlaying && el.paused) {
+      el.play().catch(() => {});
+    }
+    if (!silent) {
+      flashFeedback('sync', 'A/V Synced');
+    }
+  }, [playbackRate, preservesPitch, flashFeedback]);
 
   const resetHideTimer = useCallback(() => {
     setShowControls(true);
@@ -194,20 +239,53 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     resumeAppliedForVideoRef.current = null;
     currentTimeRef.current = 0;
     durationRef.current = 0;
+    stallStartedAtRef.current = null;
+    lastDroppedFramesRef.current = 0;
     setActiveSubId(video.subtitles?.length ? video.subtitles[0].id : null);
     resetHideTimer();
   }, [video.id, video.subtitles, resetHideTimer]);
 
+  // Apply playbackRate & preservesPitch cleanly; flush audio buffer when entering high speed or toggling pitch lock
   useEffect(() => {
-    if (videoRef.current) videoRef.current.playbackRate = playbackRate;
-  }, [playbackRate, streamSrc]);
+    const el = videoRef.current;
+    if (!el) return;
+    el.defaultPlaybackRate = playbackRate;
+    el.playbackRate = playbackRate;
+    applyPreservesPitch(el, preservesPitch);
+
+    const jumpedToHighSpeed = prevRateRef.current < 2 && playbackRate >= 2;
+    const pitchChanged = prevPitchRef.current !== preservesPitch;
+    prevRateRef.current = playbackRate;
+    prevPitchRef.current = preservesPitch;
+
+    if (!el.paused && el.readyState >= 2 && (jumpedToHighSpeed || pitchChanged)) {
+      resyncAV(true);
+    }
+  }, [playbackRate, preservesPitch, resyncAV]);
+
+  // Periodic dropped-frame drift guard at 2x+ playback
+  useEffect(() => {
+    if (playbackRate < 2) return;
+    const id = window.setInterval(() => {
+      const el = videoRef.current;
+      if (!el || el.paused || el.readyState < 3 || typeof el.getVideoPlaybackQuality !== 'function') return;
+      const quality = el.getVideoPlaybackQuality();
+      const dropped = quality.droppedVideoFrames || 0;
+      const delta = dropped - lastDroppedFramesRef.current;
+      lastDroppedFramesRef.current = dropped;
+      if (delta >= 15) {
+        resyncAV(true);
+      }
+    }, 40000);
+    return () => window.clearInterval(id);
+  }, [playbackRate, resyncAV]);
 
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.volume = volume;
       videoRef.current.muted = muted;
     }
-  }, [volume, muted, streamSrc]);
+  }, [volume, muted]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -356,6 +434,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       } else if (key === '<' || key === '[') {
         e.preventDefault();
         cycleSpeed(-1);
+      } else if (key === 's' || key === 'S') {
+        e.preventDefault();
+        resyncAV(false);
       } else if (/^[0-9]$/.test(key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const el = videoRef.current;
         if (el && el.duration) {
@@ -380,17 +461,23 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     prevVideo,
     onSelectVideo,
     cycleSpeed,
+    resyncAV,
     subtitleTracks,
   ]);
 
   const handleLoadedMetadata = () => {
     const el = videoRef.current;
     if (!el) return;
+    el.defaultPlaybackRate = playbackRate;
     el.playbackRate = playbackRate;
+    applyPreservesPitch(el, preservesPitch);
     el.volume = volume;
     el.muted = muted;
     setDuration(el.duration);
     durationRef.current = el.duration;
+    if (typeof el.getVideoPlaybackQuality === 'function') {
+      lastDroppedFramesRef.current = el.getVideoPlaybackQuality().droppedVideoFrames || 0;
+    }
 
     if (resumeAppliedForVideoRef.current !== video.id) {
       resumeAppliedForVideoRef.current = video.id;
@@ -510,10 +597,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       ) : (
         <video
           ref={videoRef}
-          key={`${video.id}:${streamSrc || ''}`}
+          key={video.id}
           src={streamSrc || undefined}
           playsInline
-          preload="metadata"
+          preload="auto"
           className="h-full w-full cursor-pointer object-contain"
           onClick={(e) => {
             if (showSpeedMenu || showSubMenu) {
@@ -538,8 +625,20 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             setIsBuffering(false);
           }}
           onPause={handlePause}
-          onWaiting={() => setIsBuffering(true)}
-          onPlaying={() => setIsBuffering(false)}
+          onWaiting={() => {
+            stallStartedAtRef.current = Date.now();
+            setIsBuffering(true);
+          }}
+          onPlaying={() => {
+            setIsBuffering(false);
+            if (stallStartedAtRef.current !== null) {
+              const stalledMs = Date.now() - stallStartedAtRef.current;
+              stallStartedAtRef.current = null;
+              if (stalledMs > 250 && playbackRate >= 1.5) {
+                resyncAV(true);
+              }
+            }
+          }}
           onEnded={handleEnded}
           onError={() =>
             setVideoError(
@@ -594,6 +693,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               </>
             )}
             {feedback.type === 'speed' && <span className="text-lg font-bold">{feedback.text}</span>}
+            {feedback.type === 'sync' && (
+              <>
+                <RefreshCw className="h-5 w-5" />
+                <span className="text-sm font-bold">{feedback.text}</span>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -845,7 +950,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 </button>
 
                 {showSpeedMenu && (
-                  <div className="absolute right-0 bottom-10 w-32 overflow-hidden rounded-xl border border-white/15 bg-zinc-900/95 py-1 shadow-2xl backdrop-blur-md">
+                  <div className="absolute right-0 bottom-10 w-44 overflow-hidden rounded-xl border border-white/15 bg-zinc-900/95 py-1 shadow-2xl backdrop-blur-md">
                     <div className="border-b border-white/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                       Speed
                     </div>
@@ -864,6 +969,38 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                         {rate === playbackRate && <Check className="h-3.5 w-3.5 text-[#ff0033]" />}
                       </button>
                     ))}
+                    <div className="my-1 border-t border-white/10" />
+                    {onPreservesPitchChange && (
+                      <button
+                        onClick={() => onPreservesPitchChange(!preservesPitch)}
+                        title="Turning this off eliminates WSOLA audio buffer drift at 2x–3x"
+                        className="flex w-full items-center justify-between px-3 py-1.5 text-[11px] text-zinc-200 hover:bg-white/10"
+                      >
+                        <span>Preserve Pitch</span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                            preservesPitch
+                              ? 'bg-emerald-500/20 text-emerald-400'
+                              : 'bg-amber-500/20 text-amber-400'
+                          }`}
+                        >
+                          {preservesPitch ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      onClick={() => {
+                        resyncAV(false);
+                        setShowSpeedMenu(false);
+                      }}
+                      className="flex w-full items-center justify-between px-3 py-1.5 text-[11px] text-zinc-200 hover:bg-white/10"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <RefreshCw className="h-3 w-3 text-[#ff4d6d]" />
+                        Re-sync A/V
+                      </span>
+                      <kbd className="rounded bg-white/10 px-1 font-mono text-[9px] text-zinc-300">S</kbd>
+                    </button>
                   </div>
                 )}
               </div>

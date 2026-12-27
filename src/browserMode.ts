@@ -47,6 +47,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   muted: false,
   autoplay: true,
   theaterMode: false,
+  preservesPitch: true,
   theme: 'dark',
   sortMode: 'natural',
 };

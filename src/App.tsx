@@ -13,6 +13,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   muted: false,
   autoplay: true,
   theaterMode: false,
+  preservesPitch: true,
   theme: 'dark',
   sortMode: 'natural',
 };
@@ -262,7 +263,38 @@ export function App() {
   };
 
   const handleProgressUpdate = useCallback(
-    (videoId: string, payload: Partial<VideoProgress>) => {
+    (videoId: string, payload: Partial<VideoProgress>, immediate = false) => {
+      // Save persistently to IndexedDB right away
+      api.saveProgress(videoId, payload).catch(() => {});
+
+      // Avoid re-rendering the entire 200+ video sidebar every 4s during active playback
+      // unless it's an immediate action (pause, seek, toggle watched, notes) or crosses completion
+      if (!immediate) {
+        setCourseProgress((prev) => {
+          const current = prev[videoId] || {};
+          const mergedDuration = payload.duration ?? current.duration;
+          const mergedTime = payload.currentTime ?? current.currentTime;
+          const crossedComplete =
+            !current.completed &&
+            typeof mergedTime === 'number' &&
+            typeof mergedDuration === 'number' &&
+            mergedDuration > 0 &&
+            mergedTime / mergedDuration >= 0.9;
+          const needsDurationInit = Boolean(payload.duration && !current.duration);
+          if (!crossedComplete && !needsDurationInit) return prev;
+          return {
+            ...prev,
+            [videoId]: {
+              ...current,
+              ...payload,
+              completed: crossedComplete ? true : current.completed,
+              updatedAt: new Date().toISOString(),
+            },
+          };
+        });
+        return;
+      }
+
       setCourseProgress((prev) => {
         const current = prev[videoId] || {};
         const next: VideoProgress = {
@@ -281,7 +313,6 @@ export function App() {
         }
         return { ...prev, [videoId]: next };
       });
-      api.saveProgress(videoId, payload).catch(() => {});
     },
     []
   );
