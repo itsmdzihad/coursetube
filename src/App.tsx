@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { supportsDirectoryPicker } from './browserMode';
 import type { AppSettings, Course, CourseSummary, VideoProgress } from './types';
+import { Dialog } from './components/Dialog';
 import { Navbar } from './components/Navbar';
 import { Dashboard } from './components/Dashboard';
 import { CoursePlayerView } from './components/CoursePlayerView';
@@ -42,6 +43,7 @@ export function App() {
   const [activeCourse, setActiveCourse] = useState<Course | null>(null);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   const [courseProgress, setCourseProgress] = useState<Record<string, VideoProgress>>({});
+  const pendingProgress = useRef(Promise.resolve());
   const [needsReconnect, setNeedsReconnect] = useState(false);
   const [loadingCourse, setLoadingCourse] = useState(false);
 
@@ -88,6 +90,7 @@ export function App() {
       try {
         const data = await api.getCourse(courseId);
         setActiveCourse(data.course);
+        window.scrollTo(0, 0);
         setCourseProgress(data.progress || {});
         setNeedsReconnect(Boolean(data.needsReconnect));
 
@@ -131,26 +134,37 @@ export function App() {
   );
 
   useEffect(() => {
-    loadCourses().then(() => {
+    if (!loadingCourses) return;
+    // The player's cleanup queues its final position before this effect runs.
+    // Reading IndexedDB in the navigation handler would miss that write.
+    let cancelled = false;
+    pendingProgress.current.then(async () => {
+      if (cancelled) return;
+      await loadCourses();
+      if (cancelled) return;
       const route = parseHashRoute();
       if (route.courseId) {
         openCourse(route.courseId, route.videoId || undefined);
       }
     });
+    return () => { cancelled = true; };
+  }, [loadingCourses, loadCourses, openCourse]);
 
+  useEffect(() => {
     const onHashChange = () => {
       const route = parseHashRoute();
       if (!route.courseId) {
         setActiveCourse(null);
         setActiveVideoId(null);
-        loadCourses();
+        setSearchQuery('');
+        setLoadingCourses(true);
       } else {
         openCourse(route.courseId, route.videoId || undefined);
       }
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [loadCourses, openCourse]);
+  }, [openCourse]);
 
   // Native OS folder picker (instant, zero custom browser modal!)
   const handleAddCourse = async () => {
@@ -240,7 +254,7 @@ export function App() {
     setActiveVideoId(null);
     setSearchQuery('');
     window.history.pushState(null, '', '#/');
-    loadCourses();
+    setLoadingCourses(true);
   };
 
   const handleSelectVideo = useCallback(
@@ -264,8 +278,11 @@ export function App() {
 
   const handleProgressUpdate = useCallback(
     (videoId: string, payload: Partial<VideoProgress>, immediate = false) => {
-      // Save persistently to IndexedDB right away
-      api.saveProgress(videoId, payload).catch(() => {});
+      // Each save merges a partial record. Serialize reads/writes so a late
+      // playback update cannot overwrite a note or a watched toggle.
+      pendingProgress.current = pendingProgress.current
+        .then(() => api.saveProgress(videoId, payload))
+        .then(() => {}, () => notify('Could not save progress in this browser.'));
 
       // Avoid re-rendering the entire 200+ video sidebar every 4s during active playback
       // unless it's an immediate action (pause, seek, toggle watched, notes) or crosses completion
@@ -314,7 +331,7 @@ export function App() {
         return { ...prev, [videoId]: next };
       });
     },
-    []
+    [notify]
   );
 
   const handleRescanCourse = async (courseId: string) => {
@@ -371,7 +388,7 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen" style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}>
+    <div className="app-frame">
       {/* Hidden native folder picker fallback for Firefox/Safari */}
       <input
         ref={fileInputRef}
@@ -383,6 +400,7 @@ export function App() {
       />
 
       <Navbar
+        empty={!activeCourse && !courses.length}
         theme={settings.theme}
         onToggleTheme={handleToggleTheme}
         onAddCourse={handleAddCourse}
@@ -401,12 +419,12 @@ export function App() {
             Loading course...
           </p>
         </div>
-      ) : activeCourse && activeVideoId ? (
+      ) : activeCourse ? (
         <CoursePlayerView
           course={activeCourse}
           progress={courseProgress}
           settings={settings}
-          activeVideoId={activeVideoId}
+          activeVideoId={activeVideoId || ''}
           searchQuery={searchQuery}
           needsReconnect={needsReconnect}
           onReconnect={handleReconnect}
@@ -430,62 +448,29 @@ export function App() {
       )}
 
       {pendingCourse && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => handleConfirmPendingCourse()}
-        >
-          <form
-            onSubmit={handleConfirmPendingCourse}
-            onClick={(e) => e.stopPropagation()}
-            className="animate-modal-in w-full max-w-md rounded-2xl border p-5 shadow-2xl"
-            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
-          >
-            <h3 className="text-base font-bold">Course Name</h3>
-            <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Found {pendingCourse.videoCount} video{pendingCourse.videoCount !== 1 ? 's' : ''} and {pendingCourse.resourceCount} resource{pendingCourse.resourceCount !== 1 ? 's' : ''}. Keep the folder name or enter a custom course name:
+        <Dialog title="Course name" onClose={() => setPendingCourse(null)}>
+          <form onSubmit={handleConfirmPendingCourse}>
+            <p className="dialog-copy">
+              Found {pendingCourse.videoCount} {pendingCourse.videoCount === 1 ? 'video' : 'videos'} and {pendingCourse.resourceCount} {pendingCourse.resourceCount === 1 ? 'resource' : 'resources'}. Choose how this folder appears in your library.
             </p>
             <input
-              autoFocus
-              type="text"
-              value={pendingName}
-              onChange={(e) => setPendingName(e.target.value)}
-              placeholder="e.g. AI Engineering Bootcamp"
-              className="mt-4 h-10 w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[#ff0033]"
-              style={{
-                backgroundColor: 'var(--bg-app)',
-                borderColor: 'var(--border-strong)',
-                color: 'var(--text-primary)',
-              }}
+              className="text-field" aria-label="Course name" value={pendingName}
+              onChange={(e) => setPendingName(e.target.value)} placeholder={pendingCourse.title}
             />
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const id = pendingCourse.id;
-                  setPendingCourse(null);
-                  openCourse(id);
-                }}
-                className="h-9 rounded-full px-4 text-xs font-medium hover:bg-[var(--bg-hover)]"
-                style={{ color: 'var(--text-secondary)' }}
-              >
+            <div className="dialog-actions">
+              <button type="button" className="pill" onClick={() => {
+                setPendingCourse(null);
+                openCourse(pendingCourse.id);
+              }}>
                 Skip
               </button>
-              <button
-                type="submit"
-                className="h-9 rounded-full bg-[#ff0033] px-5 text-xs font-semibold text-white hover:bg-[#e6002e]"
-              >
-                Save &amp; Start Watching
-              </button>
+              <button type="submit" className="pill primary">{pendingCourse.videoCount ? 'Save & play' : 'Open course'}</button>
             </div>
           </form>
-        </div>
+        </Dialog>
       )}
 
-      {toast && (
-        <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full border border-white/15 bg-zinc-900/95 px-5 py-2.5 text-xs font-medium text-white shadow-2xl backdrop-blur-md">
-          {toast}
-        </div>
-      )}
+      {toast && <div role="status" className="toast glass">{toast}</div>}
     </div>
   );
 }

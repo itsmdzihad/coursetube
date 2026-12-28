@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Circle,
@@ -15,17 +15,14 @@ import {
   File,
   Paperclip,
   Download,
-  Eye,
   Keyboard,
-  FolderOpen,
   Play,
   MoreHorizontal,
   RotateCcw,
   CheckCheck,
   StickyNote,
   Pencil,
-  Film,
-  X,
+  ListVideo,
 } from 'lucide-react';
 import { api } from '../api';
 import type {
@@ -37,6 +34,8 @@ import type {
   VideoProgress,
 } from '../types';
 import { formatBytes, formatTime, getVideoProgressPercent } from '../utils';
+import './CoursePlayerView.css';
+import { Dialog } from './Dialog';
 import { VideoPlayer } from './VideoPlayer';
 import { ResourcePreviewModal } from './ResourcePreviewModal';
 
@@ -95,7 +94,12 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
 }) => {
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
   const [filterMode, setFilterMode] = useState<'all' | 'unwatched' | 'watched'>('all');
-  const [activeTab, setActiveTab] = useState<'resources' | 'all_resources' | 'notes'>('resources');
+  const [activeTab, setActiveTab] = useState<'resources' | 'notes'>('resources');
+  const [showLessons, setShowLessons] = useState(true);
+  const [allFiles, setAllFiles] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const playlist = useRef<HTMLDivElement>(null);
+  const searching = Boolean(searchQuery.trim());
   const [previewResource, setPreviewResource] = useState<ResourceItem | null>(null);
   const [showBulkMenu, setShowBulkMenu] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -103,6 +107,17 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
   const [noteSavedFlag, setNoteSavedFlag] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(course.title);
+
+  useEffect(() => {
+    if (searching) setShowLessons(true);
+  }, [searching]);
+
+  useEffect(() => {
+    if (!showBulkMenu) return;
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setShowBulkMenu(false); };
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [showBulkMenu]);
 
   const flatVideos = useMemo(() => {
     const list: VideoItem[] = [];
@@ -139,6 +154,21 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
     if (!activeVideo) return;
     setExpandedSections((prev) => ({ ...prev, [activeVideo.sectionId]: true }));
   }, [activeVideo]);
+
+  // Scroll only the playlist, never the video or the rest of the document.
+  useEffect(() => {
+    const list = playlist.current;
+    if (!list) return;
+    if (searching) {
+      list.scrollTop = 0;
+      return;
+    }
+    const current = list.querySelector('[aria-current="true"]');
+    if (!current) return;
+    const row = current.getBoundingClientRect();
+    const bounds = list.getBoundingClientRect();
+    if (row.top < bounds.top || row.bottom > bounds.bottom) list.scrollTop += row.top - bounds.top - 60;
+  }, [activeVideo, expandedSections, searchQuery, showLessons, filterMode]);
 
   const allCourseResources = useMemo(() => {
     const list: Array<{ resource: ResourceItem; sectionTitle: string }> = [];
@@ -177,7 +207,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
         const matchingResources = q
           ? sec.resources.filter((r) => r.fileName.toLowerCase().includes(q))
           : sec.resources;
-        return { ...sec, videos, matchingResources };
+        return { ...sec, videos, matchingResources, total: sec.videos.length, watched: sec.videos.filter((v) => progress[v.id]?.completed).length };
       })
       .filter((sec) => sec.videos.length > 0 || (q && sec.matchingResources.length > 0));
   }, [course.sections, progress, filterMode, searchQuery]);
@@ -213,54 +243,58 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
     setRenaming(false);
   };
 
+  const resources = allFiles || !activeVideo
+    ? allCourseResources
+    : currentVideoResources.map((resource) => ({ resource, sectionTitle: activeSection?.title || '' }));
+
+  const fileList = (
+    <div className="file-list">
+      {resources.length === 0 && (
+        <p className="empty-copy">
+          {allFiles || !allCourseResources.length ? 'No resources in this course.' : 'No files in this module.'}
+          {!allFiles && allCourseResources.length > 0 && (
+            <button onClick={() => setAllFiles(true)} className="ml-2 underline">See all resources</button>
+          )}
+        </p>
+      )}
+      {resources.map(({ resource, sectionTitle }) => (
+        <div className="file-row" key={resource.id}>
+          <button className="file-open" onClick={() => setPreviewResource(resource)} title="Preview">
+            <ResourceIcon category={resource.category} />
+            <span className="min-w-0">
+              <strong className="block truncate">{resource.fileName}</strong>
+              <small className="block truncate">
+                {formatBytes(resource.size)}
+                {allFiles ? ` · ${sectionTitle}` : resource.matchedVideoId === activeVideo?.id ? ' · This lesson' : ''}
+              </small>
+            </span>
+          </button>
+          <button className="icon-btn" onClick={() => handleDownloadResource(resource)} aria-label={`Download ${resource.fileName}`}>
+            <Download size={17} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+
+  const preview = <ResourcePreviewModal courseId={course.id} resource={previewResource} onClose={() => setPreviewResource(null)} />;
   if (!activeVideo) {
     return (
-      <div className="mx-auto max-w-4xl px-6 py-16 text-center">
-        <FolderOpen className="mx-auto mb-3 h-12 w-12 opacity-40" />
-        <h2 className="text-lg font-bold">No playable videos in this course</h2>
-        <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-          Found {course.resourceCount} resource file(s).
-        </p>
-        {allCourseResources.length > 0 && (
-          <div className="mt-6 space-y-2 text-left">
-            {allCourseResources.map(({ resource }) => (
-              <div
-                key={resource.id}
-                className="flex items-center justify-between rounded-xl border px-4 py-3"
-                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-              >
-                <div className="flex items-center gap-3">
-                  <ResourceIcon category={resource.category} />
-                  <span className="text-sm font-medium">{resource.fileName}</span>
-                </div>
-                <button
-                  onClick={() => setPreviewResource(resource)}
-                  className="rounded-lg bg-[#ff0033] px-3 py-1.5 text-xs font-semibold text-white"
-                >
-                  Open
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <ResourcePreviewModal
-          courseId={course.id}
-          resource={previewResource}
-          onClose={() => setPreviewResource(null)}
-        />
-      </div>
+      <main className="shell max-w-3xl py-10">
+        <h1 className="text-2xl font-bold">{course.title}</h1>
+        <p className="empty-copy">This folder contains resources but no playable videos.</p>
+        {fileList}
+        {preview}
+      </main>
     );
   }
 
   return (
-    <div
-      className={`mx-auto max-w-[1920px] px-3 py-4 sm:px-5 ${
-        settings.theaterMode ? '' : 'lg:grid lg:grid-cols-[minmax(0,1fr)_390px] xl:grid-cols-[minmax(0,1fr)_420px]'
-      } gap-5`}
+    <main
+      className={`shell watch ${settings.theaterMode ? 'wide' : ''} ${showLessons ? 'show-lessons' : ''}`}
       onClick={() => showBulkMenu && setShowBulkMenu(false)}
     >
-      {/* MAIN COLUMN */}
-      <div className="min-w-0">
+      <div className="watch-screen">
         <VideoPlayer
           courseId={course.id}
           video={activeVideo}
@@ -283,563 +317,179 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
           onProgressUpdate={onProgressUpdate}
           onSelectVideo={onSelectVideo}
         />
-
-        <div className="mt-4">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-            <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5" style={{ backgroundColor: 'var(--bg-elevated)' }}>
-              <FolderOpen className="h-3 w-3 text-[#ff0033]" />
-              {activeVideo.sectionTitle}
-            </span>
-            <span>•</span>
-            <span>Lesson {activeVideo.index + 1} of {flatVideos.length}</span>
-            <span>•</span>
-            <span>{formatBytes(activeVideo.size)}</span>
-          </div>
-
-          <h1 className="mt-2 text-lg font-bold leading-snug tracking-tight sm:text-xl">
-            {activeVideo.title}
-          </h1>
-
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={toggleWatched}
-                className={`flex h-9 items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-all ${
-                  isCompleted
-                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
-                    : 'hover:bg-[var(--bg-hover)]'
-                }`}
-                style={
-                  !isCompleted
-                    ? {
-                        backgroundColor: 'var(--bg-elevated)',
-                        borderColor: 'var(--border-strong)',
-                        color: 'var(--text-primary)',
-                      }
-                    : undefined
-                }
-              >
-                {isCompleted ? (
-                  <>
-                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                    Watched
-                  </>
-                ) : (
-                  <>
-                    <Circle className="h-4 w-4" />
-                    Mark as Watched
-                  </>
-                )}
-              </button>
-
-              <button
-                onClick={() => prevVideo && onSelectVideo(prevVideo.id)}
-                disabled={!prevVideo}
-                className="flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
-                style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
-              >
-                <SkipBack className="h-3.5 w-3.5" />
-                Previous
-              </button>
-
-              <button
-                onClick={() => nextVideo && onSelectVideo(nextVideo.id)}
-                disabled={!nextVideo}
-                className="flex h-9 items-center gap-1.5 rounded-full bg-[#ff0033] px-4 text-xs font-semibold text-white transition-all hover:bg-[#e6002e] disabled:opacity-40"
-              >
-                Next Video
-                <SkipForward className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            <button
-              onClick={() => setShowShortcuts(true)}
-              title="Keyboard Shortcuts"
-              className="flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
-              style={{
-                backgroundColor: 'var(--bg-elevated)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <Keyboard className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Shortcuts</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Tabs */}
-        <div
-          className="mt-5 overflow-hidden rounded-2xl border"
-          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-        >
-          <div className="flex items-center gap-1 overflow-x-auto border-b px-3 pt-2" style={{ borderColor: 'var(--border-subtle)' }}>
-            <button
-              onClick={() => setActiveTab('resources')}
-              className={`flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-semibold transition-colors ${
-                activeTab === 'resources'
-                  ? 'border-[#ff0033] text-[var(--text-primary)]'
-                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Paperclip className="h-3.5 w-3.5" />
-              This Module Resources ({currentVideoResources.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('all_resources')}
-              className={`flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-semibold transition-colors ${
-                activeTab === 'all_resources'
-                  ? 'border-[#ff0033] text-[var(--text-primary)]'
-                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-              All Resources ({allCourseResources.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('notes')}
-              className={`flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-semibold transition-colors ${
-                activeTab === 'notes'
-                  ? 'border-[#ff0033] text-[var(--text-primary)]'
-                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <StickyNote className="h-3.5 w-3.5" />
-              Notes
-            </button>
-          </div>
-
-          <div className="p-4">
-            {activeTab === 'resources' && (
-              currentVideoResources.length === 0 ? (
-                <p className="py-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                  No resource files found inside this module folder. Check &ldquo;All Resources&rdquo; for course-wide files.
-                </p>
-              ) : (
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {currentVideoResources.map((res) => (
-                    <div
-                      key={res.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition-colors hover:bg-[var(--bg-hover)]"
-                      style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
-                    >
-                      <button
-                        onClick={() => setPreviewResource(res)}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                      >
-                        <ResourceIcon category={res.category} />
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-medium">{res.fileName}</p>
-                          <p className="truncate text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                            {formatBytes(res.size)}
-                            {res.matchedVideoId === activeVideo.id ? ' • Matched to this video' : ''}
-                          </p>
-                        </div>
-                      </button>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          onClick={() => setPreviewResource(res)}
-                          title="Preview"
-                          className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--bg-active)]"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          onClick={() => handleDownloadResource(res)}
-                          title="Download"
-                          className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--bg-active)]"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )
-            )}
-
-            {activeTab === 'all_resources' && (
-              allCourseResources.length === 0 ? (
-                <p className="py-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                  No resource files detected in this course folder.
-                </p>
-              ) : (
-                <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
-                  {allCourseResources.map(({ resource, sectionTitle }) => (
-                    <div
-                      key={resource.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition-colors hover:bg-[var(--bg-hover)]"
-                      style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
-                    >
-                      <button
-                        onClick={() => setPreviewResource(resource)}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                      >
-                        <ResourceIcon category={resource.category} />
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-medium">{resource.fileName}</p>
-                          <p className="truncate text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                            {sectionTitle} • {formatBytes(resource.size)}
-                          </p>
-                        </div>
-                      </button>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          onClick={() => setPreviewResource(resource)}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--bg-active)]"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          onClick={() => handleDownloadResource(resource)}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--bg-active)]"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )
-            )}
-
-            {activeTab === 'notes' && (
-              <div>
-                <textarea
-                  value={noteText}
-                  onChange={(e) => setNoteText(e.target.value)}
-                  onBlur={handleSaveNotes}
-                  rows={5}
-                  placeholder="Write your notes or key timestamps for this lecture... (auto-saves in your browser)"
-                  className="w-full rounded-xl border p-3 text-sm outline-none focus:border-[#ff0033]"
-                  style={{
-                    backgroundColor: 'var(--bg-app)',
-                    borderColor: 'var(--border-strong)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-                <div className="mt-2 flex items-center justify-between">
-                  <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                    {noteSavedFlag ? '✓ Saved!' : 'Saved locally per video in IndexedDB'}
-                  </span>
-                  <button
-                    onClick={handleSaveNotes}
-                    className="rounded-full bg-[#ff0033] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#e6002e]"
-                  >
-                    Save Note
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
       </div>
-
-      {/* RIGHT COLUMN: Playlist Sidebar */}
-      <aside
-        className={`flex flex-col overflow-hidden rounded-2xl border ${
-          settings.theaterMode ? 'mt-5 max-h-[600px]' : 'lg:sticky lg:top-[72px] lg:h-[calc(100vh-92px)]'
-        }`}
-        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-      >
-        <div className="border-b p-4" style={{ borderColor: 'var(--border-subtle)' }}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              {renaming ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleRenameSubmit();
-                  }}
-                >
-                  <input
-                    autoFocus
-                    value={renameValue}
-                    onChange={(e) => setRenameValue(e.target.value)}
-                    onBlur={handleRenameSubmit}
-                    className="h-7 w-full rounded border px-2 text-sm font-bold outline-none focus:border-[#ff0033]"
-                    style={{
-                      backgroundColor: 'var(--bg-elevated)',
-                      borderColor: 'var(--border-strong)',
-                    }}
-                  />
-                </form>
-              ) : (
-                <div className="flex items-center gap-1.5">
-                  <h2 className="truncate text-sm font-bold">{course.title}</h2>
-                  <button
-                    onClick={() => {
-                      setRenameValue(course.title);
-                      setRenaming(true);
-                    }}
-                    title="Rename course (custom name)"
-                    className="shrink-0 rounded p-1 opacity-60 transition-opacity hover:bg-[var(--bg-hover)] hover:opacity-100"
-                  >
-                    <Pencil className="h-3 w-3" />
-                  </button>
-                </div>
-              )}
-              <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                {watchedCount} / {flatVideos.length} watched ({coursePct}%)
-              </p>
-            </div>
-            <div className="relative">
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowBulkMenu((v) => !v);
-                }}
-                className="flex h-7 w-7 items-center justify-center rounded-full hover:bg-[var(--bg-hover)]"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <MoreHorizontal className="h-4 w-4" />
-              </button>
-              {showBulkMenu && (
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 z-20 mt-1 w-48 overflow-hidden rounded-xl border py-1 shadow-xl"
-                  style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
-                >
-                  <button
-                    onClick={() => {
-                      setShowBulkMenu(false);
-                      setRenameValue(course.title);
-                      setRenaming(true);
-                    }}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--bg-hover)]"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    Rename course
-                  </button>
-                  <button
-                    onClick={() => {
-                      setShowBulkMenu(false);
-                      onBulkProgress('mark_all_watched');
-                    }}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--bg-hover)]"
-                  >
-                    <CheckCheck className="h-3.5 w-3.5 text-emerald-400" />
-                    Mark all watched
-                  </button>
-                  <button
-                    onClick={() => {
-                      setShowBulkMenu(false);
-                      onBulkProgress('reset_all');
-                    }}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-red-400 hover:bg-red-500/10"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Reset all progress
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bg-elevated)' }}>
-            <div
-              className={`h-full rounded-full transition-all duration-500 ${
-                coursePct === 100 ? 'bg-emerald-500' : 'bg-[#ff0033]'
-              }`}
-              style={{ width: `${coursePct}%` }}
-            />
-          </div>
-
-          <div className="mt-3 flex gap-1.5">
-            {(['all', 'unwatched', 'watched'] as const).map((mode) => {
-              const active = filterMode === mode;
-              return (
-                <button
-                  key={mode}
-                  onClick={() => setFilterMode(mode)}
-                  className={`rounded-full px-3 py-1 text-[11px] font-semibold capitalize transition-colors ${
-                    active ? 'bg-[#ff0033] text-white' : 'hover:bg-[var(--bg-hover)]'
-                  }`}
-                  style={
-                    !active
-                      ? { backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }
-                      : undefined
-                  }
-                >
-                  {mode}
-                </button>
-              );
-            })}
+      <section className="study">
+        <h1>{activeVideo.title}</h1>
+        <div className="lesson-info">
+          <p className="min-w-0" title={`${activeVideo.sectionTitle} · ${formatBytes(activeVideo.size)}`}>
+            <span>Lesson {activeVideo.index + 1} of {flatVideos.length}</span>
+            <span className="truncate">{activeVideo.sectionTitle}</span>
+          </p>
+          <div className="lesson-actions">
+            <button className="pill watched-btn" aria-pressed={isCompleted} onClick={toggleWatched}>
+              {isCompleted ? <CheckCircle2 size={17} /> : <Circle size={17} />}
+              {isCompleted ? 'Watched' : 'Mark as watched'}
+            </button>
+            <button className="icon-btn" title="Keyboard shortcuts" onClick={() => setShowShortcuts(true)}>
+              <Keyboard size={19} />
+            </button>
+            <button className="icon-btn" title="Previous lesson" onClick={() => prevVideo && onSelectVideo(prevVideo.id)} disabled={!prevVideo}>
+              <SkipBack size={16} />
+            </button>
+            <button className="pill contrast" onClick={() => nextVideo && onSelectVideo(nextVideo.id)} disabled={!nextVideo}>
+              Next <SkipForward size={15} fill="currentColor" />
+            </button>
           </div>
         </div>
-
-        <div className="flex-1 overflow-y-auto p-2">
-          {filteredSections.length === 0 ? (
-            <p className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-              No matching lessons found.
-            </p>
+        <div className="study-tabs">
+          <button className="lessons-tab" aria-pressed={showLessons} onClick={() => setShowLessons(true)}>
+            <ListVideo size={17} /> Lessons
+          </button>
+          <button
+            className={activeTab === 'resources' ? 'selected' : ''}
+            onClick={() => { setActiveTab('resources'); setShowLessons(false); }}
+          ><Paperclip size={16} /> Resources</button>
+          <button
+            className={activeTab === 'notes' ? 'selected' : ''}
+            onClick={() => { setActiveTab('notes'); setShowLessons(false); }}
+          ><StickyNote size={16} /> Notes</button>
+        </div>
+        <div className="study-panel">
+          {activeTab === 'notes' ? (
+            <>
+              <textarea
+                className="text-field" aria-label="Lesson notes" value={noteText}
+                onChange={(e) => { setNoteText(e.target.value); setNoteSavedFlag(false); }}
+                onBlur={handleSaveNotes} placeholder="Write a note or timestamp for this lesson…"
+              />
+              <div className="mt-3 flex items-center justify-between gap-3">
+                <span className="text-xs text-[var(--text-secondary)]" role="status">
+                  {noteSavedFlag ? 'Saved' : 'Notes stay in this browser'}
+                </span>
+                <button className="pill contrast" onClick={handleSaveNotes}>Save note</button>
+              </div>
+            </>
           ) : (
-            <div className="space-y-1.5">
-              {filteredSections.map((sec) => {
-                const isOpen = expandedSections[sec.id] ?? Boolean(searchQuery.trim());
-                const secWatched = sec.videos.filter((v) => progress[v.id]?.completed).length;
-                const secDone = sec.videos.length > 0 && secWatched === sec.videos.length;
-
-                return (
-                  <div
-                    key={sec.id}
-                    className="overflow-hidden rounded-xl border"
-                    style={{
-                      backgroundColor: 'var(--bg-app)',
-                      borderColor: secDone ? 'var(--watched-border)' : 'var(--border-subtle)',
-                    }}
-                  >
-                    <button
-                      onClick={() => setExpandedSections((prev) => ({ ...prev, [sec.id]: !isOpen }))}
-                      className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        {isOpen ? (
-                          <ChevronDown className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                        ) : (
-                          <ChevronRight className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                        )}
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-bold">{sec.title}</p>
-                          <p className="mt-0.5 flex items-center gap-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                            <span className={secDone ? 'font-semibold text-emerald-400' : ''}>
-                              {secWatched}/{sec.videos.length} watched
-                            </span>
-                            {sec.resources.length > 0 && (
-                              <span className="inline-flex items-center gap-0.5">
-                                • <Paperclip className="h-2.5 w-2.5" /> {sec.resources.length}
-                              </span>
-                            )}
-                          </p>
-                        </div>
-                      </div>
-                      {secDone && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />}
-                    </button>
-
-                    {isOpen && (
-                      <div className="space-y-1 border-t p-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
-                        {sec.videos.map((v) => {
-                          const p = progress[v.id];
-                          const done = Boolean(p?.completed);
-                          const isCurrent = v.id === activeVideo.id;
-                          const pct = getVideoProgressPercent(p?.currentTime, p?.duration, done);
-
-                          return (
-                            <div
-                              key={v.id}
-                              className={`group flex items-center gap-2 rounded-lg p-1.5 transition-colors ${
-                                isCurrent
-                                  ? 'bg-[#ff0033]/15 ring-1 ring-[#ff0033]/40'
-                                  : done
-                                  ? 'bg-emerald-500/[0.07] hover:bg-emerald-500/[0.12]'
-                                  : 'hover:bg-[var(--bg-hover)]'
-                              }`}
-                            >
-                              <button
-                                onClick={() => onSelectVideo(v.id)}
-                                className="relative flex aspect-video w-16 shrink-0 items-center justify-center overflow-hidden rounded-md bg-zinc-900"
-                              >
-                                {isCurrent ? (
-                                  <Play className="h-4 w-4 fill-[#ff0033] text-[#ff0033]" />
-                                ) : done ? (
-                                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                                ) : (
-                                  <Film className="h-4 w-4 text-zinc-500" />
-                                )}
-                                {p?.duration && p.duration > 0 && (
-                                  <span className="absolute right-0.5 bottom-0.5 rounded bg-black/80 px-1 py-[1px] font-mono text-[8px] font-medium text-white">
-                                    {formatTime(p.duration)}
-                                  </span>
-                                )}
-                                {pct > 0 && (
-                                  <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/25">
-                                    <div
-                                      className={`h-full ${done ? 'bg-emerald-400' : 'bg-[#ff0033]'}`}
-                                      style={{ width: `${pct}%` }}
-                                    />
-                                  </div>
-                                )}
-                              </button>
-
-                              <button onClick={() => onSelectVideo(v.id)} className="min-w-0 flex-1 text-left">
-                                <p
-                                  className={`line-clamp-2 text-xs leading-snug ${
-                                    isCurrent
-                                      ? 'font-bold text-[#ff4d6d]'
-                                      : done
-                                      ? 'font-medium text-emerald-400'
-                                      : 'font-medium'
-                                  }`}
-                                >
-                                  {v.title}
-                                </p>
-                                <p className="mt-0.5 flex items-center gap-1.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                                  <span>#{v.index + 1}</span>
-                                  {!done && p?.currentTime && p.currentTime > 3 && (
-                                    <span className="text-amber-400">• {formatTime(p.currentTime)}</span>
-                                  )}
-                                  {v.resources?.length > 0 && (
-                                    <span className="inline-flex items-center gap-0.5">
-                                      • <Paperclip className="h-2.5 w-2.5" /> {v.resources.length}
-                                    </span>
-                                  )}
-                                </p>
-                              </button>
-
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onProgressUpdate(v.id, { completed: !done }, true);
-                                }}
-                                title={done ? 'Mark as unwatched' : 'Mark as watched'}
-                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[var(--bg-active)]"
-                              >
-                                {done ? (
-                                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                                ) : (
-                                  <Circle className="h-4 w-4 opacity-40 group-hover:opacity-80" />
-                                )}
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <>
+              <div className="resource-filter chips">
+                <button aria-pressed={!allFiles} onClick={() => setAllFiles(false)}>This module · {currentVideoResources.length}</button>
+                <button aria-pressed={allFiles} onClick={() => setAllFiles(true)}>All resources · {allCourseResources.length}</button>
+              </div>
+              {fileList}
+            </>
           )}
         </div>
-      </aside>
-
-      <ResourcePreviewModal
-        courseId={course.id}
-        resource={previewResource}
-        onClose={() => setPreviewResource(null)}
-      />
-
-      {showShortcuts && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => setShowShortcuts(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="animate-modal-in w-full max-w-md rounded-2xl border p-5 shadow-2xl"
-            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-base font-bold">Keyboard Shortcuts</h3>
+      </section>
+      <aside className="playlist" aria-label="Course playlist">
+        <div className="playlist-heading">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="line-clamp-2" title={course.title}>{course.title}</h2>
+            <div className="relative">
               <button
-                onClick={() => setShowShortcuts(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-[var(--bg-hover)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
+                className="icon-btn" aria-label="Course options" aria-expanded={showBulkMenu}
+                onClick={(e) => { e.stopPropagation(); setShowBulkMenu(!showBulkMenu); }}
+              ><MoreHorizontal size={20} /></button>
+              {showBulkMenu && (
+                <div className="glass popover">
+                  <button onClick={() => { setRenameValue(course.title); setRenaming(true); }}><Pencil />Rename course</button>
+                  <button onClick={() => onBulkProgress('mark_all_watched')}><CheckCheck />Mark all watched</button>
+                  <button className="danger" onClick={() => setConfirmReset(true)}><RotateCcw />Reset progress</button>
+                </div>
+              )}
             </div>
-            <div className="grid grid-cols-1 gap-2 text-xs">
-              {[
+          </div>
+          <div className="course-meter">
+            <span>{watchedCount} of {flatVideos.length} lessons watched</span><strong>{coursePct}%</strong>
+          </div>
+          <div className={`progress-line ${coursePct === 100 ? 'finished' : ''}`}><span style={{ width: `${coursePct}%` }} /></div>
+          <div className="chips">
+            {(['all', 'unwatched', 'watched'] as const).map((mode) => (
+              <button key={mode} aria-pressed={filterMode === mode} onClick={() => setFilterMode(mode)} className="capitalize">
+                {mode}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="playlist-body" ref={playlist}>
+          {!filteredSections.length && <p className="empty-copy">No matching lessons or resources.</p>}
+          {filteredSections.map((sec) => {
+            const isOpen = searching || (expandedSections[sec.id] ?? false);
+            const finished = sec.total > 0 && sec.watched === sec.total;
+            return (
+              <div key={sec.id} className="module">
+                <button
+                  className="module-toggle" aria-expanded={isOpen} disabled={searching}
+                  onClick={() => setExpandedSections((prev) => ({ ...prev, [sec.id]: !isOpen }))}
+                >
+                  {isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                  <span className="line-clamp-2">{sec.title}</span>
+                  {finished ? <CheckCircle2 size={16} className="done" /> : sec.total > 0 && <small>{sec.watched}/{sec.total}</small>}
+                </button>
+                {isOpen && sec.videos.map((v) => {
+                  const p = progress[v.id];
+                  const done = Boolean(p?.completed);
+                  const current = v.id === activeVideo.id;
+                  const pct = getVideoProgressPercent(p?.currentTime, p?.duration, done);
+                  return (
+                    <div key={v.id} className="lesson" aria-current={current}>
+                      <button className="lesson-link" onClick={() => onSelectVideo(v.id)}>
+                        <span className="lesson-index">{current ? <Play size={15} fill="currentColor" /> : String(v.index + 1).padStart(2, '0')}</span>
+                        <span className="min-w-0 flex-1">
+                          <strong className="line-clamp-2">{v.title}</strong>
+                          <small>
+                            {current && <b>Now playing</b>}
+                            {p?.duration ? <span>{!done && (p.currentTime || 0) > 3 ? `${formatTime(p.currentTime)} / ` : ''}{formatTime(p.duration)}</span> : !current && <span>{formatBytes(v.size)}</span>}
+                            {v.resources?.length > 0 && <span className="inline-flex items-center gap-1"><Paperclip size={12} />{v.resources.length}</span>}
+                          </small>
+                          {pct > 0 && !done && <span className="progress-line"><span style={{ width: `${pct}%` }} /></span>}
+                        </span>
+                      </button>
+                      <button
+                        className="icon-btn" title={done ? 'Mark as unwatched' : 'Mark as watched'}
+                        aria-label={`Mark ${v.title} as ${done ? 'unwatched' : 'watched'}`}
+                        onClick={() => onProgressUpdate(v.id, { completed: !done }, true)}
+                      >
+                        {done ? <CheckCircle2 className="done" size={18} /> : <Circle size={18} />}
+                      </button>
+                    </div>
+                  );
+                })}
+                {searching && sec.matchingResources.map((resource) => (
+                  <button key={resource.id} className="file-open" onClick={() => setPreviewResource(resource)}>
+                    <ResourceIcon category={resource.category} /><span className="truncate">{resource.fileName}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      </aside>
+      {preview}
+      {renaming && (
+        <Dialog title="Rename course" onClose={() => setRenaming(false)}>
+          <form onSubmit={(e) => { e.preventDefault(); handleRenameSubmit(); }}>
+            <input className="text-field mt-4" aria-label="Course name" value={renameValue} onChange={(e) => setRenameValue(e.target.value)} required />
+            <div className="dialog-actions"><button className="pill contrast" type="submit">Save</button></div>
+          </form>
+        </Dialog>
+      )}
+      {confirmReset && (
+        <Dialog title="Reset course progress?" onClose={() => setConfirmReset(false)}>
+          <p className="dialog-copy">This deletes your notes, saved positions, and watched status for every lesson in this course.</p>
+          <div className="dialog-actions">
+            <button className="pill" onClick={() => setConfirmReset(false)}>Cancel</button>
+            <button className="pill primary" onClick={async () => {
+              setConfirmReset(false);
+              await onBulkProgress('reset_all');
+              setNoteText('');
+            }}>Reset progress</button>
+          </div>
+        </Dialog>
+      )}
+      {showShortcuts && (
+        <Dialog title="Keyboard shortcuts" onClose={() => setShowShortcuts(false)}>
+          <div className="shortcuts">
+            {[
                 ['Space / K', 'Play / Pause'],
                 ['← / →', 'Seek backward / forward 5s'],
                 ['J / L', 'Seek backward / forward 10s'],
@@ -852,18 +502,13 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                 ['C', 'Toggle subtitles'],
                 ['S', 'Re-sync audio & video'],
                 ['0 – 9', 'Jump to 0% – 90%'],
-              ].map(([keys, desc]) => (
-                <div key={keys} className="flex items-center justify-between rounded-lg px-2 py-1.5" style={{ backgroundColor: 'var(--bg-elevated)' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>{desc}</span>
-                  <kbd className="rounded bg-black/40 px-2 py-0.5 font-mono text-[11px] font-semibold text-white">
-                    {keys}
-                  </kbd>
-                </div>
-              ))}
-            </div>
+                ['/', 'Search course'],
+            ].map(([keys, desc]) => (
+              <div key={keys}><span>{desc}</span><kbd>{keys}</kbd></div>
+            ))}
           </div>
-        </div>
+        </Dialog>
       )}
-    </div>
+    </main>
   );
 };

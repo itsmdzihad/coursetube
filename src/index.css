@@ -1,27 +1,31 @@
 @import "tailwindcss";
+@import "./shell.css";
 
 @theme {
   --font-sans: 'Inter', 'Hind Siliguri', ui-sans-serif, system-ui, -apple-system, sans-serif;
 }
 
-/* CSS variables for crisp YouTube Dark (default) and optional Light theme */
+/* Content surfaces stay opaque; elevated controls let nearby artwork show through. */
 :root,
 html.dark {
-  --bg-app: #0f0f0f;
-  --bg-surface: #181818;
-  --bg-elevated: #212121;
-  --bg-hover: #2a2a2a;
-  --bg-active: #333333;
-  --bg-overlay: rgba(15, 15, 15, 0.85);
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --text-primary: #f1f1f1;
-  --text-secondary: #aaaaaa;
-  --text-muted: #717171;
+  --bg-app: #0c0c0f;
+  --bg-surface: #17171b;
+  --bg-elevated: #232328;
+  --bg-hover: #ffffff21;
+  --bg-overlay: #0c0c0fcc;
+  --glass: #212125e6;
+  --wash: #ffffff0f;
+  --shadow: 0 16px 44px #0006;
+  --border-subtle: #ffffff16;
+  --border-strong: #ffffff26;
+  --text-primary: #fafafc;
+  --text-secondary: #b6b6c0;
+  --text-muted: #9c9ca7;
   --accent: #ff0033;
-  --accent-hover: #e6002e;
-  --accent-soft: rgba(255, 0, 51, 0.14);
-  --watched: #22c55e;
+  --accent-ink: #ff627d;
+  --focus: #70bcff;
+  --accent-soft: #ff224319;
+  --watched: #51d99d;
   --watched-soft: rgba(34, 197, 94, 0.14);
   --watched-border: rgba(34, 197, 94, 0.35);
   --scrollbar-thumb: rgba(255, 255, 255, 0.22);
@@ -30,21 +34,23 @@ html.dark {
 }
 
 html.light {
-  --bg-app: #f9f9f9;
+  --bg-app: #f7f7fa;
   --bg-surface: #ffffff;
-  --bg-elevated: #f2f2f2;
-  --bg-hover: #e5e5e5;
-  --bg-active: #d9d9d9;
-  --bg-overlay: rgba(255, 255, 255, 0.88);
+  --bg-elevated: #efeff3;
+  --bg-hover: #10101c18;
+  --bg-overlay: #f7f7fad9;
+  --glass: #fffffff0;
+  --wash: #1616220c;
+  --shadow: 0 16px 44px #1113261f;
   --border-subtle: rgba(0, 0, 0, 0.09);
   --border-strong: rgba(0, 0, 0, 0.18);
-  --text-primary: #0f0f0f;
-  --text-secondary: #606060;
-  --text-muted: #888888;
-  --accent: #ff0033;
-  --accent-hover: #d9002b;
+  --text-primary: #15151b;
+  --text-secondary: #53535e;
+  --text-muted: #666673;
+  --accent-ink: #bc0030;
+  --focus: #0469c0;
   --accent-soft: rgba(255, 0, 51, 0.1);
-  --watched: #16a34a;
+  --watched: #007946;
   --watched-soft: rgba(22, 163, 74, 0.1);
   --watched-border: rgba(22, 163, 74, 0.3);
   --scrollbar-thumb: rgba(0, 0, 0, 0.22);

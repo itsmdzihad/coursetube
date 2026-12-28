@@ -1,15 +1,9 @@
-import React from 'react';
-import {
-  FolderPlus,
-  Search,
-  Sun,
-  Moon,
-  ChevronLeft,
-  X,
-  RefreshCw,
-} from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, CircleHelp, FolderOpen, ListVideo, Moon, Plus, RefreshCw, Search, ShieldCheck, Sun, X } from 'lucide-react';
+import { Dialog } from './Dialog';
 
 interface NavbarProps {
+  empty: boolean;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onAddCourse: () => void;
@@ -22,6 +16,7 @@ interface NavbarProps {
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
+  empty,
   theme,
   onToggleTheme,
   onAddCourse,
@@ -32,128 +27,97 @@ export const Navbar: React.FC<NavbarProps> = ({
   onRescanCourse,
   rescanning,
 }) => {
+  const search = useRef<HTMLInputElement>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const inCourse = Boolean(activeCourseTitle);
+  const themeLabel = theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode';
+  const searchLabel = inCourse ? 'Search lessons and resources' : 'Search courses';
+
+  useEffect(() => setSearchOpen(false), [inCourse]);
+  useEffect(() => {
+    if (searchOpen) search.current?.focus();
+  }, [searchOpen]);
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.key !== '/' || !search.current || event.ctrlKey || event.metaKey || event.altKey ||
+          document.querySelector('dialog[open], :fullscreen') ||
+          (event.target as HTMLElement)?.closest?.('input, textarea, [contenteditable]')) return;
+      event.preventDefault();
+      setSearchOpen(true);
+      search.current.focus();
+    };
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, []);
+
+  const closeSearch = () => {
+    onSearchChange('');
+    setSearchOpen(false);
+    search.current?.blur();
+  };
+
   return (
-    <header
-      className="sticky top-0 z-40 h-14 border-b backdrop-blur-md transition-colors"
-      style={{
-        backgroundColor: 'var(--bg-overlay)',
-        borderColor: 'var(--border-subtle)',
-      }}
-    >
-      <div className="mx-auto flex h-full max-w-[1920px] items-center justify-between gap-3 px-4">
-        {/* Left: Logo / Back */}
-        <div className="flex min-w-0 items-center gap-2.5">
-          {activeCourseTitle && (
-            <button
-              onClick={onGoHome}
-              title="Back to Dashboard"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[var(--bg-hover)]"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              <ChevronLeft className="h-5 w-5" />
+    <header className="top-bar">
+      <nav className={`shell navbar ${searchOpen ? 'search-open' : ''}`} aria-label="Main">
+        <div className="brand-group">
+          {inCourse && (
+            <button className="icon-btn" title="Back to library" aria-label="Back to library" onClick={onGoHome}>
+              <ArrowLeft size={20} />
             </button>
           )}
-          <button
-            onClick={onGoHome}
-            className="flex shrink-0 items-center gap-2 rounded-lg py-1 pr-2 transition-opacity hover:opacity-90"
-          >
-            <span className="flex h-7 w-9 items-center justify-center rounded-lg bg-[#ff0033] shadow-sm shadow-[#ff0033]/30">
-              <svg viewBox="0 0 24 24" className="h-4 w-4 fill-white">
-                <polygon points="9,6 19,12 9,18" />
-              </svg>
-            </span>
-            <span className="text-[17px] font-bold tracking-tight">
-              Course<span className="text-[#ff0033]">Tube</span>
-            </span>
+          <button className="wordmark" onClick={onGoHome} aria-label="CourseTube home">
+            <span className="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5.5Q7 3.5 9 4.6L20 11Q21.7 12 20 13L9 19.4Q7 20.5 7 18.5Z" /></svg></span>
+            <span>CourseTube</span>
           </button>
-
-          {activeCourseTitle && (
-            <div className="hidden min-w-0 items-center gap-2 border-l pl-3 md:flex" style={{ borderColor: 'var(--border-subtle)' }}>
-              <span className="truncate text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
-                {activeCourseTitle}
-              </span>
-            </div>
-          )}
         </div>
-
-        {/* Center: Search */}
-        <div className="flex max-w-xl flex-1 items-center justify-center">
-          <div
-            className="relative flex h-9 w-full items-center rounded-full border transition-colors focus-within:border-[#3ea6ff]"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              borderColor: 'var(--border-strong)',
-            }}
-          >
-            <Search className="ml-3.5 h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
+        {!empty && (
+          <div className="search-box">
+            <Search size={18} />
             <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder={
-                activeCourseTitle
-                  ? 'Search videos or resources in this course...'
-                  : 'Search courses...'
-              }
-              className="h-full w-full bg-transparent px-3 text-sm outline-none placeholder:text-[var(--text-muted)]"
-              style={{ color: 'var(--text-primary)' }}
+              ref={search} placeholder={searchLabel} aria-label={searchLabel}
+              value={searchQuery} onChange={(e) => onSearchChange(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape') closeSearch(); }}
             />
-            {searchQuery && (
-              <button
-                onClick={() => onSearchChange('')}
-                className="mr-2 flex h-6 w-6 items-center justify-center rounded-full hover:bg-[var(--bg-hover)]"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Right: Actions */}
-        <div className="flex shrink-0 items-center gap-2">
-          {onRescanCourse && (
-            <button
-              onClick={onRescanCourse}
-              disabled={rescanning}
-              title="Rescan folder for new videos or resources"
-              className="flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
-              style={{
-                borderColor: 'var(--border-strong)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${rescanning ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Rescan</span>
+            {!searchQuery && <kbd>/</kbd>}
+            <button className={`icon-btn ${searchQuery ? '' : 'mobile-only'}`} aria-label="Close search" onClick={closeSearch}>
+              <X size={17} />
             </button>
+          </div>
+        )}
+        <div className="nav-actions">
+          {empty ? (
+            <button className="pill help-btn" aria-label="How it works" onClick={() => setHelpOpen(true)}>
+              <CircleHelp size={18} /><span>How it works</span>
+            </button>
+          ) : (
+            <>
+              <button className="mobile-only icon-btn" aria-label={searchLabel} onClick={() => setSearchOpen(true)}><Search size={20} /></button>
+              {onRescanCourse && (
+                <button className="icon-btn" disabled={rescanning} onClick={onRescanCourse} title="Rescan folder" aria-label="Rescan folder">
+                  <RefreshCw className={rescanning ? 'animate-spin' : ''} size={17} />
+                </button>
+              )}
+              <button className="pill add-btn" aria-label="Add course" title="Add course" onClick={onAddCourse}>
+                <Plus size={20} /><span>Add course</span>
+              </button>
+            </>
           )}
-
-          <button
-            onClick={onAddCourse}
-            className="flex h-9 items-center gap-1.5 rounded-full bg-[#ff0033] px-3.5 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[#e6002e] active:scale-[0.98] sm:text-sm"
-          >
-            <FolderPlus className="h-4 w-4" />
-            <span className="hidden sm:inline">Add Course</span>
-          </button>
-
-          <button
-            onClick={onToggleTheme}
-            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            className="flex h-9 w-9 items-center justify-center rounded-full border transition-colors hover:bg-[var(--bg-hover)]"
-            style={{
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            {theme === 'dark' ? (
-              <Sun className="h-4 w-4 text-amber-400" />
-            ) : (
-              <Moon className="h-4 w-4 text-slate-700" />
-            )}
+          <button className="icon-btn theme-button" title={themeLabel} aria-label={themeLabel} onClick={onToggleTheme}>
+            {theme === 'dark' ? <Sun size={19} /> : <Moon size={18} />}
           </button>
         </div>
-      </div>
+      </nav>
+      {helpOpen && (
+        <Dialog title="How it works" onClose={() => setHelpOpen(false)}>
+          <div className="help-steps">
+            <p><FolderOpen /><span><b>Choose a course folder</b>Select the folder containing your videos. Subfolders become modules.</span></p>
+            <p><ListVideo /><span><b>Watch at your pace</b>Open a lesson, adjust the speed, or take notes. CourseTube remembers where you stopped.</span></p>
+            <p><ShieldCheck /><span><b>Keep your files local</b>Nothing gets uploaded. Progress and notes stay in this browser. If asked, reconnect the same folder.</span></p>
+          </div>
+          <button className="pill primary w-full" onClick={() => { setHelpOpen(false); onAddCourse(); }}>Choose folder</button>
+        </Dialog>
+      )}
     </header>
   );
 };

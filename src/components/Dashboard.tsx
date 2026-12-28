@@ -1,28 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  Play,
-  FolderPlus,
-  CheckCircle2,
-  Film,
-  FolderTree,
-  Paperclip,
-  Clock,
-  MoreVertical,
-  RefreshCw,
-  Trash2,
-  Pencil,
-  BookOpen,
-  Sparkles,
+  CheckCircle2, EllipsisVertical, FolderPlus, History, LayoutGrid, List, ListVideo,
+  LockKeyhole, Pencil, Play, RefreshCw, Trash2,
 } from 'lucide-react';
 import { api } from '../api';
 import type { CourseSummary } from '../types';
-import {
-  formatBytes,
-  formatDurationHuman,
-  formatRelativeTime,
-  formatTime,
-  getCourseGradient,
-} from '../utils';
+import { formatBytes, formatRelativeTime, formatTime, getFallbackCover, getVideoProgressPercent } from '../utils';
+import { Dialog } from './Dialog';
+import './Dashboard.css';
 
 interface DashboardProps {
   courses: CourseSummary[];
@@ -35,33 +20,41 @@ interface DashboardProps {
   onRenameCourse: (courseId: string, newTitle: string) => Promise<void>;
 }
 
-const CourseCover: React.FC<{ course: CourseSummary }> = ({ course }) => {
-  const coverUrl = api.getCoverUrlSync(course.id, course.coverRelPath);
+const filters = ['All', 'In progress', 'Not started', 'Completed'] as const;
 
-  if (coverUrl) {
-    return (
-      <img
-        src={coverUrl}
-        alt={course.title}
-        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-        loading="lazy"
-      />
-    );
-  }
+function status(course: CourseSummary) {
+  if (course.videoCount && course.watchedCount === course.videoCount) return 'Completed';
+  return course.watchedCount || course.lastWatched?.currentTime ? 'In progress' : 'Not started';
+}
 
+function CourseCover({ course, fallback, eager = false }: { course: CourseSummary; fallback: string; eager?: boolean }) {
+  const url = api.getCoverUrlSync(course.id, course.coverRelPath);
   return (
-    <div
-      className={`flex h-full w-full flex-col items-center justify-center bg-gradient-to-br p-5 text-center ${getCourseGradient(
-        course.id
-      )}`}
-    >
-      <BookOpen className="mb-2 h-10 w-10 text-white/80" />
-      <span className="line-clamp-2 text-base font-bold text-white drop-shadow">
-        {course.title}
-      </span>
-    </div>
+    <img
+      src={url || fallback} alt="" loading={eager ? 'eager' : 'lazy'}
+      onError={(event) => { if (event.currentTarget.getAttribute('src') !== fallback) event.currentTarget.src = fallback; }}
+    />
   );
-};
+}
+
+function Welcome({ onAddCourse }: Pick<DashboardProps, 'onAddCourse'>) {
+  return (
+    <main className="welcome">
+      <button className="film-stack" aria-label="Choose a folder to start watching" onClick={onAddCourse}>
+        <span className="film left" />
+        <span className="film right" />
+        <span className="film front">
+          <span><Play fill="white" /></span>
+          <i className="film-timeline" />
+        </span>
+      </button>
+      <h1>Your library starts here</h1>
+      <p>Choose a course folder and we’ll organize your videos, subtitles, and resources into lessons.</p>
+      <button className="pill primary" onClick={onAddCourse}><FolderPlus size={20} /> Add course</button>
+      <small><LockKeyhole size={14} /> Your files stay on this device</small>
+    </main>
+  );
+}
 
 export const Dashboard: React.FC<DashboardProps> = ({
   courses,
@@ -73,418 +66,159 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onDeleteCourse,
   onRenameCourse,
 }) => {
-  const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState('');
+  const [filter, setFilter] = useState<typeof filters[number]>('All');
+  const [listView, setListView] = useState(() => localStorage.getItem('coursetube-layout') === 'list');
+  const [menu, setMenu] = useState<string | null>(null);
+  const [edit, setEdit] = useState<{ course: CourseSummary; action: 'rename' | 'remove' } | null>(null);
 
-  const filtered = courses.filter((c) => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return c.title.toLowerCase().includes(q) || c.rootPath.toLowerCase().includes(q);
-  });
-
-  const totalVideos = courses.reduce((sum, c) => sum + c.videoCount, 0);
-  const totalWatched = courses.reduce((sum, c) => sum + c.watchedCount, 0);
-  const overallPct = totalVideos > 0 ? Math.round((totalWatched / totalVideos) * 100) : 0;
-
-  const continueCourse = courses
-    .filter((c) => c.lastWatched)
-    .sort((a, b) =>
-      (b.lastWatched!.updatedAt || '').localeCompare(a.lastWatched!.updatedAt || '')
-    )[0];
-
-  const handleRenameSubmit = async (courseId: string) => {
-    if (!renameValue.trim()) {
-      setRenamingId(null);
-      return;
-    }
-    await onRenameCourse(courseId, renameValue.trim());
-    setRenamingId(null);
-  };
+  useEffect(() => {
+    if (!menu) return;
+    const outside = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.course-options')) setMenu(null); };
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(null); };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [menu]);
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-[1600px] px-5 py-8">
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {[1, 2, 3, 4].map((i) => (
-            <div
-              key={i}
-              className="animate-pulse overflow-hidden rounded-2xl border"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            >
-              <div className="aspect-video w-full bg-[var(--bg-elevated)]" />
-              <div className="space-y-2.5 p-4">
-                <div className="h-4 w-3/4 rounded bg-[var(--bg-elevated)]" />
-                <div className="h-3 w-1/2 rounded bg-[var(--bg-elevated)]" />
-              </div>
+      <main className="shell library" aria-label="Loading courses" aria-busy="true">
+        <div className="courses">{[1, 2, 3, 4].map((id) => <div key={id} className="cover animate-pulse" />)}</div>
+      </main>
+    );
+  }
+  if (!courses.length) return <Welcome onAddCourse={onAddCourse} />;
+
+  const query = searchQuery.trim().toLowerCase();
+  // Assign from oldest to newest before filtering so adding a folder or searching keeps existing covers.
+  const covers = new Map(courses.map((course, i) => [course.id, getFallbackCover(courses.length - i - 1)]));
+  const filtered = courses.filter((c) =>
+    (filter === 'All' || status(c) === filter) &&
+    (!query || c.title.toLowerCase().includes(query) || c.rootPath.toLowerCase().includes(query))
+  );
+  const recent = !query && filter === 'All' ? courses
+    .filter(({ lastWatched: last }) => last && !last.completed && last.currentTime > 3 && last.currentTime < last.duration - 4)
+    .sort((a, b) => b.lastWatched!.updatedAt.localeCompare(a.lastWatched!.updatedAt))[0] : null;
+  const last = recent?.lastWatched;
+  const watched = courses.reduce((sum, c) => sum + c.watchedCount, 0);
+  const total = courses.reduce((sum, c) => sum + c.videoCount, 0);
+
+  return (
+    <main className="shell library">
+      {recent && last && (
+        <section className="resume">
+          <CourseCover course={recent} fallback={covers.get(recent.id)!} eager />
+          <div className="resume-info">
+            <div className="flex items-center gap-2 text-[13px] font-semibold"><History size={17} /> Continue watching</div>
+            <h2>{last.videoTitle}</h2>
+            <p>{recent.title} · {last.sectionTitle}</p>
+            <div className="resume-progress">
+              <div className="progress-line"><span style={{ width: `${getVideoProgressPercent(last.currentTime, last.duration)}%` }} /></div>
+              {formatTime(last.currentTime)} / {formatTime(last.duration)}
             </div>
+            <div className="flex items-center gap-4">
+              <button className="pill" onClick={() => onOpenCourse(recent.id, last.videoId)}><Play size={16} fill="currentColor" /> Resume</button>
+              <span className="text-xs text-white/75">{formatRelativeTime(last.updatedAt)}</span>
+            </div>
+          </div>
+        </section>
+      )}
+      <div className="library-heading">
+        <div>
+          <h1>My courses</h1>
+          <p>{courses.length} {courses.length === 1 ? 'course' : 'courses'} · {watched} of {total} lessons watched</p>
+        </div>
+        <div className="chips" aria-label="Course filters" role="group">
+          {filters.map((name) => (
+            <button key={name} aria-pressed={filter === name} onClick={() => setFilter(name)}>{name}</button>
+          ))}
+        </div>
+        <div className="layout-switch">
+          {[LayoutGrid, List].map((Icon, i) => (
+            <button
+              className="icon-btn" title={i ? 'List view' : 'Grid view'} key={i} aria-pressed={listView === Boolean(i)}
+              onClick={() => { setListView(Boolean(i)); localStorage.setItem('coursetube-layout', i ? 'list' : 'grid'); }}
+            ><Icon size={17} /></button>
           ))}
         </div>
       </div>
-    );
-  }
-
-  return (
-    <div
-      className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6"
-      onClick={() => menuOpenId && setMenuOpenId(null)}
-    >
-      {courses.length === 0 ? (
-        <div className="flex min-h-[72vh] flex-col items-center justify-center text-center">
-          <div className="mb-5 flex h-20 w-20 items-center justify-center rounded-3xl bg-[#ff0033]/12 text-[#ff0033] ring-1 ring-[#ff0033]/25">
-            <Sparkles className="h-10 w-10" />
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
-            তোমার লোকাল কোর্সগুলো YouTube-এর মতো দেখো
-          </h1>
-          <p className="mt-2.5 max-w-lg text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-            Select any downloaded course folder (like <span className="font-semibold text-[var(--text-primary)]">AI Engineering</span>) — all nested modules, parallel video folders, subtitles, and resource folders will be organized into a clean YouTube-style library with auto-resume and watched tracking.
-          </p>
-          <button
-            onClick={onAddCourse}
-            className="mt-7 flex items-center gap-2 rounded-full bg-[#ff0033] px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-[#ff0033]/25 transition-all hover:bg-[#e6002e] active:scale-[0.98]"
-          >
-            <FolderPlus className="h-4 w-4" />
-            Add Your First Course Folder
-          </button>
-
-          <div className="mt-10 grid max-w-2xl grid-cols-1 gap-3 text-left sm:grid-cols-3">
-            {[
-              { icon: Play, title: 'YouTube Controls', desc: '2x speed, Next/Prev, shortcuts, PiP, theater & subtitles.' },
-              { icon: Clock, title: 'Auto-Resume', desc: 'Close anytime — resumes from the exact second you paused.' },
-              { icon: CheckCircle2, title: 'Watched & Resources', desc: 'Color-marked completed lessons & organized module files.' },
-            ].map((item) => (
-              <div
-                key={item.title}
-                className="rounded-xl border p-4"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                <item.icon className="mb-2 h-4 w-4 text-[#ff0033]" />
-                <h3 className="text-xs font-semibold">{item.title}</h3>
-                <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                  {item.desc}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <>
-          {/* Continue Watching Hero Banner */}
-          {continueCourse && continueCourse.lastWatched && !searchQuery && (
-            <div
-              className="group mb-7 overflow-hidden rounded-2xl border transition-colors hover:border-[var(--border-strong)]"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            >
-              <div className="flex flex-col md:flex-row">
-                <button
-                  onClick={() =>
-                    onOpenCourse(continueCourse.id, continueCourse.lastWatched!.videoId)
-                  }
-                  className={`relative aspect-video w-full shrink-0 overflow-hidden bg-gradient-to-br md:w-80 lg:w-96 ${getCourseGradient(
-                    continueCourse.id
-                  )}`}
-                >
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/25 transition-colors group-hover:bg-black/15">
-                    <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#ff0033] text-white shadow-xl transition-transform group-hover:scale-110">
-                      <Play className="ml-0.5 h-6 w-6 fill-white" />
-                    </span>
-                  </div>
-                  {continueCourse.lastWatched.duration > 0 && (
-                    <div className="absolute inset-x-0 bottom-0 h-1.5 bg-white/25">
-                      <div
-                        className="h-full bg-[#ff0033]"
-                        style={{
-                          width: `${Math.min(
-                            100,
-                            Math.round(
-                              (continueCourse.lastWatched.currentTime /
-                                continueCourse.lastWatched.duration) *
-                                100
-                            )
-                          )}%`,
-                        }}
-                      />
-                    </div>
-                  )}
-                </button>
-
-                <div className="flex flex-1 flex-col justify-center p-5 sm:p-6">
-                  <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs font-medium">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[#ff0033]/15 px-2.5 py-0.5 text-[#ff0033]">
-                      <Play className="h-3 w-3 fill-current" />
-                      Continue Watching
-                    </span>
-                    <span style={{ color: 'var(--text-muted)' }}>
-                      {formatRelativeTime(continueCourse.lastWatched.updatedAt)}
-                    </span>
-                  </div>
-                  <h2 className="text-lg font-bold tracking-tight sm:text-xl">
-                    {continueCourse.lastWatched.videoTitle}
-                  </h2>
-                  <p className="mt-1 text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
-                    {continueCourse.title} • {continueCourse.lastWatched.sectionTitle}
-                  </p>
-                  <div className="mt-4 flex flex-wrap items-center gap-3">
-                    <button
-                      onClick={() =>
-                        onOpenCourse(continueCourse.id, continueCourse.lastWatched!.videoId)
-                      }
-                      className="flex items-center gap-2 rounded-full bg-[#ff0033] px-5 py-2 text-xs font-semibold text-white transition-all hover:bg-[#e6002e] sm:text-sm"
-                    >
-                      <Play className="h-4 w-4 fill-white" />
-                      Resume at {formatTime(continueCourse.lastWatched.currentTime)}
-                    </button>
-                    <button
-                      onClick={() => onOpenCourse(continueCourse.id)}
-                      className="rounded-full border px-4 py-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                      style={{ borderColor: 'var(--border-strong)' }}
-                    >
-                      View Course ({continueCourse.watchedCount}/{continueCourse.videoCount})
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Library Header & Stats */}
-          <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <h1 className="text-xl font-bold tracking-tight sm:text-2xl">My Courses</h1>
-              <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                {courses.length} course{courses.length !== 1 ? 's' : ''} • {totalWatched}/{totalVideos} videos watched ({overallPct}%)
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="hidden h-2 w-36 overflow-hidden rounded-full sm:block" style={{ backgroundColor: 'var(--bg-elevated)' }}>
-                <div
-                  className="h-full rounded-full bg-emerald-500 transition-all duration-500"
-                  style={{ width: `${overallPct}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Course Grid */}
-          {filtered.length === 0 ? (
-            <div className="rounded-2xl border py-16 text-center" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
-              <p className="text-sm font-medium">No courses match &ldquo;{searchQuery}&rdquo;</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {filtered.map((course) => {
-                const isComplete = course.videoCount > 0 && course.watchedCount === course.videoCount;
-                return (
-                  <div
-                    key={course.id}
-                    className={`group relative flex flex-col overflow-hidden rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl ${
-                      isComplete ? 'border-emerald-500/40' : ''
-                    }`}
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: isComplete ? undefined : 'var(--border-subtle)',
-                    }}
-                  >
-                    {/* Thumbnail */}
-                    <button
-                      onClick={() =>
-                        onOpenCourse(course.id, course.lastWatched?.videoId || undefined)
-                      }
-                      className="relative aspect-video w-full overflow-hidden bg-black text-left"
-                    >
-                      <CourseCover course={course} />
-
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors duration-200 group-hover:bg-black/40">
-                        <span className="flex h-12 w-12 scale-90 items-center justify-center rounded-full bg-[#ff0033] text-white opacity-0 shadow-lg transition-all duration-200 group-hover:scale-100 group-hover:opacity-100">
-                          <Play className="ml-0.5 h-5 w-5 fill-white" />
-                        </span>
-                      </div>
-
-                      <div className="absolute right-2.5 bottom-2.5 flex items-center gap-1.5">
-                        {isComplete && (
-                          <span className="flex items-center gap-1 rounded-md bg-emerald-600/95 px-1.5 py-0.5 text-[11px] font-semibold text-white shadow">
-                            <CheckCircle2 className="h-3 w-3" /> Done
-                          </span>
-                        )}
-                        <span className="rounded-md bg-black/80 px-1.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-sm">
-                          {course.videoCount} videos
-                        </span>
-                      </div>
-
-                      <div className="absolute inset-x-0 bottom-0 h-1 bg-white/20">
-                        <div
-                          className={`h-full transition-all duration-500 ${
-                            isComplete ? 'bg-emerald-500' : 'bg-[#ff0033]'
-                          }`}
-                          style={{ width: `${course.completionPct}%` }}
-                        />
-                      </div>
-                    </button>
-
-                    {/* Body */}
-                    <div className="flex flex-1 flex-col p-4">
-                      <div className="flex items-start justify-between gap-2">
-                        {renamingId === course.id ? (
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              handleRenameSubmit(course.id);
-                            }}
-                            className="flex flex-1 gap-1"
-                          >
-                            <input
-                              autoFocus
-                              value={renameValue}
-                              onChange={(e) => setRenameValue(e.target.value)}
-                              onBlur={() => handleRenameSubmit(course.id)}
-                              className="h-7 flex-1 rounded border px-2 text-sm font-semibold outline-none focus:border-[#ff0033]"
-                              style={{
-                                backgroundColor: 'var(--bg-elevated)',
-                                borderColor: 'var(--border-strong)',
-                              }}
-                            />
-                          </form>
-                        ) : (
-                          <button
-                            onClick={() =>
-                              onOpenCourse(course.id, course.lastWatched?.videoId || undefined)
-                            }
-                            className="line-clamp-2 flex-1 text-left text-[15px] font-bold leading-snug transition-colors hover:text-[#ff0033]"
-                          >
-                            {course.title}
-                          </button>
-                        )}
-
-                        <div className="relative">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setMenuOpenId(menuOpenId === course.id ? null : course.id);
-                            }}
-                            className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-[var(--bg-hover)]"
-                            style={{ color: 'var(--text-secondary)' }}
-                          >
-                            <MoreVertical className="h-4 w-4" />
-                          </button>
-
-                          {menuOpenId === course.id && (
-                            <div
-                              onClick={(e) => e.stopPropagation()}
-                              className="absolute right-0 z-20 mt-1 w-44 overflow-hidden rounded-xl border py-1 shadow-xl"
-                              style={{
-                                backgroundColor: 'var(--bg-elevated)',
-                                borderColor: 'var(--border-strong)',
-                              }}
-                            >
-                              <button
-                                onClick={() => {
-                                  setMenuOpenId(null);
-                                  onRescanCourse(course.id);
-                                }}
-                                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs hover:bg-[var(--bg-hover)]"
-                              >
-                                <RefreshCw className="h-3.5 w-3.5" /> Rescan Folder
-                              </button>
-                              <button
-                                onClick={() => {
-                                  setMenuOpenId(null);
-                                  setRenameValue(course.title);
-                                  setRenamingId(course.id);
-                                }}
-                                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs hover:bg-[var(--bg-hover)]"
-                              >
-                                <Pencil className="h-3.5 w-3.5" /> Rename Course
-                              </button>
-                              <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
-                              <button
-                                onClick={() => {
-                                  setMenuOpenId(null);
-                                  onDeleteCourse(course.id);
-                                }}
-                                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs text-red-400 hover:bg-red-500/10"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" /> Remove from Library
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                        <span className="inline-flex items-center gap-1">
-                          <FolderTree className="h-3 w-3" /> {course.sectionCount} modules
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <Paperclip className="h-3 w-3" /> {course.resourceCount} resources
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <Film className="h-3 w-3" /> {formatBytes(course.totalSize)}
-                        </span>
-                        {course.totalDuration > 0 && (
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="h-3 w-3" /> {formatDurationHuman(course.totalDuration)}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="mt-auto pt-3.5">
-                        <div className="mb-1 flex items-center justify-between text-[11px] font-medium">
-                          <span
-                            className={isComplete ? 'text-emerald-400' : ''}
-                            style={!isComplete ? { color: 'var(--text-secondary)' } : undefined}
-                          >
-                            {course.watchedCount} / {course.videoCount} watched
-                          </span>
-                          <span className={isComplete ? 'text-emerald-400' : 'text-[#ff0033]'}>
-                            {course.completionPct}%
-                          </span>
-                        </div>
-                        <div className="h-1.5 overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bg-elevated)' }}>
-                          <div
-                            className={`h-full rounded-full transition-all duration-500 ${
-                              isComplete ? 'bg-emerald-500' : 'bg-[#ff0033]'
-                            }`}
-                            style={{ width: `${course.completionPct}%` }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-
-              <button
-                onClick={onAddCourse}
-                className="flex min-h-[260px] flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed p-6 transition-all hover:border-[#ff0033] hover:bg-[#ff0033]/5"
-                style={{
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                <div className="flex h-12 w-12 items-center justify-center rounded-full" style={{ backgroundColor: 'var(--bg-elevated)' }}>
-                  <FolderPlus className="h-6 w-6 text-[#ff0033]" />
-                </div>
-                <div className="text-center">
-                  <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    Add Another Course
-                  </p>
-                  <p className="mt-0.5 text-xs">Select a local folder</p>
-                </div>
-              </button>
-            </div>
-          )}
-        </>
+      {!filtered.length && (
+        <p className="py-14 text-center text-sm text-[var(--text-secondary)]" role="status">
+          {query ? `No courses match “${searchQuery}”.` : 'No courses in this filter.'}
+          {filter !== 'All' && <button className="ml-2 underline" onClick={() => setFilter('All')}>Show all</button>}
+        </p>
       )}
-    </div>
+      <div className={`courses ${listView ? 'list-view' : ''}`}>
+        {filtered.map((course) => {
+          const isDone = status(course) === 'Completed';
+          const details = `${course.resourceCount} ${course.resourceCount === 1 ? 'resource' : 'resources'} · ${formatBytes(course.totalSize)}`;
+          return (
+            <article key={course.id} className={isDone ? 'complete' : ''}>
+              <button className="course-link" onClick={() => onOpenCourse(course.id, course.lastWatched?.videoId)}>
+                <span className="cover">
+                  <CourseCover course={course} fallback={covers.get(course.id)!} />
+                  <span className="play-cover"><Play fill="white" size={21} /></span>
+                  <span className="lesson-badge"><ListVideo size={15} /> {course.videoCount} {course.videoCount === 1 ? 'lesson' : 'lessons'}</span>
+                  <span className="progress-line"><span style={{ width: `${course.completionPct}%` }} /></span>
+                </span>
+                <span className="course-description">
+                  <strong>{course.title}</strong>
+                  <span className="course-stats">
+                    {isDone ? <span><CheckCircle2 size={14} /> Completed</span> : `${course.watchedCount} of ${course.videoCount} watched`}
+                    <span> · {course.sectionCount} {course.sectionCount === 1 ? 'module' : 'modules'}</span>
+                  </span>
+                  <span className="course-details">{details}</span>
+                </span>
+              </button>
+              <div className="course-options">
+                <button
+                  className="icon-btn" aria-label={`Options for ${course.title}`} aria-haspopup="true"
+                  aria-expanded={menu === course.id} onClick={() => setMenu(menu === course.id ? null : course.id)}
+                ><EllipsisVertical size={19} /></button>
+                {menu === course.id && (
+                  <div className="glass popover">
+                    <p className="px-3 py-2 text-xs leading-relaxed text-[var(--text-secondary)]">{details}</p>
+                    <hr />
+                    <button onClick={() => { setMenu(null); onRescanCourse(course.id); }}><RefreshCw /> Rescan folder</button>
+                    <button onClick={() => { setMenu(null); setEdit({ course, action: 'rename' }); }}><Pencil /> Rename course</button>
+                    <button className="danger" onClick={() => { setMenu(null); setEdit({ course, action: 'remove' }); }}><Trash2 /> Remove from library</button>
+                  </div>
+                )}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      {edit && (
+        <Dialog title={edit.action === 'rename' ? 'Rename course' : 'Remove course?'} onClose={() => setEdit(null)}>
+          {edit.action === 'rename' ? (
+            <form onSubmit={(e) => {
+              e.preventDefault();
+              const name = String(new FormData(e.currentTarget).get('name')).trim();
+              if (!name) return;
+              onRenameCourse(edit.course.id, name);
+              setEdit(null);
+            }}>
+              <input className="text-field mt-4" name="name" required defaultValue={edit.course.title} aria-label="Course name" />
+              <div className="dialog-actions">
+                <button className="pill" type="button" onClick={() => setEdit(null)}>Cancel</button>
+                <button className="pill contrast" type="submit">Save</button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <p className="dialog-copy">Remove “{edit.course.title}” from this library? The files on your device won’t change.</p>
+              <div className="dialog-actions">
+                <button className="pill" onClick={() => setEdit(null)}>Cancel</button>
+                <button className="pill primary" onClick={() => { onDeleteCourse(edit.course.id); setEdit(null); }}>Remove</button>
+              </div>
+            </>
+          )}
+        </Dialog>
+      )}
+    </main>
   );
 };

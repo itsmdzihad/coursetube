@@ -21,6 +21,7 @@ import {
   FolderOpen,
 } from 'lucide-react';
 import { api } from '../api';
+import './VideoPlayer.css';
 import type { PlaybackMedia } from '../matroskaSync';
 import type { VideoItem, VideoProgress } from '../types';
 import { formatTime, toPlaybackTime, type TimingGap } from '../utils';
@@ -84,7 +85,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const progressBarRef = useRef<HTMLDivElement>(null);
   const hideControlsTimer = useRef<number | null>(null);
   const lastSaveRef = useRef<number>(0);
   const resumeAppliedForVideoRef = useRef<string | null>(null);
@@ -132,8 +132,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     hideControlsTimer.current = window.setTimeout(() => {
       if (videoRef.current && !videoRef.current.paused) {
         setShowControls(false);
-        setShowSpeedMenu(false);
-        setShowSubMenu(false);
       }
     }, 2800);
   }, []);
@@ -361,6 +359,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
+      if (document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        setShowSpeedMenu(false);
+        setShowSubMenu(false);
+      }
+      if (e.key === ' ' && target?.closest('button:focus-visible')) return;
       if (
         target &&
         (target.tagName === 'INPUT' ||
@@ -521,26 +525,17 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     if (autoplay && nextVideo) setUpNextCountdown(4);
   };
 
-  const seekFromPointer = (clientX: number) => {
-    const bar = progressBarRef.current;
+  const saveSeek = () => {
+    setIsSeeking(false);
     const el = videoRef.current;
-    if (!bar || !el || !el.duration) return;
-    const rect = bar.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const targetTime = ratio * el.duration;
-    setCurrentTime(targetTime);
-    el.currentTime = targetTime;
-    currentTimeRef.current = targetTime;
+    if (el?.duration) onProgressUpdate(video.id, { currentTime: el.currentTime, duration: el.duration }, true);
   };
 
-  const handleProgressMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    const bar = progressBarRef.current;
-    if (!bar || !duration) return;
-    const rect = bar.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    setHoverX(ratio * rect.width);
-    setHoverTime(ratio * duration);
-    if (isSeeking) seekFromPointer(e.clientX);
+  const menuOpen = showSpeedMenu || showSubMenu;
+  const closeMenu = () => {
+    setShowSpeedMenu(false);
+    setShowSubMenu(false);
+    resetHideTimer();
   };
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
@@ -549,34 +544,22 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     <div
       ref={containerRef}
       onMouseMove={resetHideTimer}
-      onMouseLeave={() => {
-        if (isPlaying) {
-          setShowControls(false);
-          setShowSpeedMenu(false);
-          setShowSubMenu(false);
-        }
-      }}
-      className={`group/player relative w-full select-none overflow-hidden bg-black ${
-        isFullscreen
-          ? 'h-screen w-screen rounded-none'
-          : theaterMode
-          ? 'aspect-[21/9] max-h-[76vh] rounded-xl'
-          : 'aspect-video rounded-xl'
-      }`}
+      onMouseLeave={() => { if (isPlaying && !isSeeking) setShowControls(false); }}
+      className={`video-stage ${isFullscreen ? 'fullscreen' : theaterMode ? 'theater' : ''}`}
     >
       {needsReconnect ? (
-        <div className="flex h-full flex-col items-center justify-center bg-zinc-950 p-6 text-center">
-          <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#ff0033]/15 text-[#ff0033]">
+        <div className="reconnect">
+          <div className="mb-3 text-white">
             <FolderOpen className="h-7 w-7" />
           </div>
-          <h3 className="text-base font-bold text-white">Reconnect Course Folder</h3>
+          <h3 className="text-base font-bold text-white">Reconnect your course</h3>
           <p className="mt-1.5 max-w-sm text-xs text-zinc-400">
-            For security, browsers pause access to local folders after a reload. Click below to allow access again — all your progress and notes are safely saved!
+            Allow access to this folder to keep watching. Your progress and notes are still here.
           </p>
           {onReconnect && (
             <button
               onClick={onReconnect}
-              className="mt-5 flex items-center gap-2 rounded-full bg-[#ff0033] px-5 py-2.5 text-xs font-semibold text-white transition-all hover:bg-[#e6002e]"
+              className="pill primary mt-4"
             >
               <FolderOpen className="h-4 w-4" />
               Reconnect Folder
@@ -682,7 +665,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       )}
 
       {resumedNotice !== null && (
-        <div className="absolute top-4 left-4 z-20 flex items-center gap-3 rounded-xl bg-black/80 px-3.5 py-2 text-xs text-white shadow-lg backdrop-blur-md">
+        <div className="resume-toast player-glass">
           <span>
             Resumed from <strong className="text-[#ff4d6d]">{formatTime(resumedNotice)}</strong>
           </span>
@@ -698,14 +681,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           >
             Start over
           </button>
-          <button onClick={() => setResumedNotice(null)} className="opacity-70 hover:opacity-100">
+          <button aria-label="Dismiss" onClick={() => setResumedNotice(null)} className="opacity-70 hover:opacity-100">
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
       {upNextCountdown !== null && nextVideo && (
-        <div className="absolute right-5 bottom-20 z-20 w-72 overflow-hidden rounded-xl border border-white/15 bg-zinc-900/95 p-4 text-white shadow-2xl backdrop-blur-md">
+        <div className="up-next player-glass">
           <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
             Up next in {upNextCountdown}s
           </p>
@@ -731,288 +714,132 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         </div>
       )}
 
-      {!needsReconnect && (
-        <div
-          className={`absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-3 pt-10 pb-2.5 transition-opacity duration-200 sm:px-4 ${
-            showControls || !isPlaying ? 'opacity-100' : 'pointer-events-none opacity-0'
-          }`}
-        >
+      {!needsReconnect && !videoError && (
+        <div className={`player-controls ${showControls || !isPlaying || isSeeking || menuOpen ? '' : 'idle'}`}>
           <div
-            ref={progressBarRef}
-            onMouseDown={(e) => {
-              setIsSeeking(true);
-              seekFromPointer(e.clientX);
-              const onMove = (ev: MouseEvent) => seekFromPointer(ev.clientX);
-              const onUp = () => {
-                setIsSeeking(false);
-                window.removeEventListener('mousemove', onMove);
-                window.removeEventListener('mouseup', onUp);
-                if (videoRef.current && videoRef.current.duration > 0) {
-                  onProgressUpdate(
-                    video.id,
-                    { currentTime: videoRef.current.currentTime, duration: videoRef.current.duration },
-                    true
-                  );
-                }
-              };
-              window.addEventListener('mousemove', onMove);
-              window.addEventListener('mouseup', onUp);
+            className="timeline"
+            onPointerMove={(e) => {
+              if (!duration) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const x = Math.max(0, Math.min(e.clientX - rect.left, rect.width));
+              setHoverX(x);
+              setHoverTime((x / rect.width) * duration);
             }}
-            onMouseMove={handleProgressMouseMove}
-            onMouseLeave={() => setHoverTime(null)}
-            className="group/seek relative mb-2 flex h-4 cursor-pointer items-center"
+            onPointerLeave={() => setHoverTime(null)}
           >
             {hoverTime !== null && (
-              <div
-                className="pointer-events-none absolute -top-7 -translate-x-1/2 rounded bg-black/90 px-1.5 py-0.5 text-[11px] font-medium text-white shadow"
-                style={{ left: hoverX }}
-              >
+              <span className="seek-time" style={{ left: `clamp(30px, ${hoverX}px, 100% - 30px)` }}>
                 {formatTime(hoverTime)}
-              </div>
+              </span>
             )}
-
-            <div className="relative h-1 w-full rounded-full bg-white/25 transition-all group-hover/seek:h-1.5">
-              <div className="absolute inset-y-0 left-0 rounded-full bg-white/40" style={{ width: `${bufferedPct}%` }} />
-              <div className="absolute inset-y-0 left-0 rounded-full bg-[#ff0033]" style={{ width: `${progressPct}%` }} />
-              <div
-                className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 scale-0 rounded-full bg-[#ff0033] shadow transition-transform group-hover/seek:scale-100"
-                style={{ left: `${progressPct}%` }}
+            <div className="timeline-track">
+              <div className="buffer" style={{ width: `${bufferedPct}%` }} />
+              <div className="elapsed" style={{ width: `${progressPct}%` }} />
+            </div>
+            <input
+              type="range" min={0} max={duration || 0} step={0.1} value={currentTime}
+              aria-label="Seek" aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
+              onPointerDown={() => setIsSeeking(true)} onPointerUp={saveSeek}
+              onPointerCancel={saveSeek} onKeyUp={saveSeek}
+              onChange={(e) => {
+                if (!videoRef.current || !duration) return;
+                const time = e.currentTarget.valueAsNumber;
+                videoRef.current.currentTime = time;
+                currentTimeRef.current = time;
+                setCurrentTime(time);
+              }}
+            />
+          </div>
+          <div className="player-dock">
+            <div className="player-glass transport">
+              <button onClick={() => prevVideo && onSelectVideo(prevVideo.id)} disabled={!prevVideo} title="Previous video (Shift+P)">
+                <SkipBack size={17} fill="currentColor" />
+              </button>
+              <button onClick={togglePlay} title={isPlaying ? 'Pause (K / Space)' : 'Play (K / Space)'}>
+                {isPlaying ? <Pause size={21} fill="currentColor" /> : <Play size={21} fill="currentColor" />}
+              </button>
+              <button onClick={() => nextVideo && onSelectVideo(nextVideo.id)} disabled={!nextVideo} title="Next video (Shift+N)">
+                <SkipForward size={17} fill="currentColor" />
+              </button>
+            </div>
+            <div className="player-glass audio-time">
+              <button onClick={() => onVolumeChange(volume, !muted)} title="Mute / Unmute (M)">
+                {muted || volume === 0 ? <VolumeX size={19} /> : volume < 0.5 ? <Volume1 size={19} /> : <Volume2 size={19} />}
+              </button>
+              <input
+                type="range" min={0} max={1} step={0.02} value={muted ? 0 : volume} aria-label="Volume"
+                onChange={(e) => onVolumeChange(e.currentTarget.valueAsNumber, false)}
+                className="yt-slider"
+                style={{ background: `linear-gradient(to right, #fff ${(muted ? 0 : volume) * 100}%, #ffffff50 ${(muted ? 0 : volume) * 100}%)` }}
               />
+              <span>{formatTime(currentTime)} <span>/ {formatTime(duration)}</span></span>
+            </div>
+            <div className="player-glass display-controls">
+              {subtitleTracks.length > 0 && (
+                <button
+                  onClick={() => { setShowSubMenu(!showSubMenu); setShowSpeedMenu(false); }}
+                  title="Subtitles / Captions (C)" aria-expanded={showSubMenu} className={activeSubId ? 'on' : ''}
+                ><Subtitles size={20} /></button>
+              )}
+              <button
+                onClick={() => { setShowSpeedMenu(!showSpeedMenu); setShowSubMenu(false); }}
+                title="Playback Speed (< / >)" aria-label="Playback settings" aria-expanded={showSpeedMenu} className="speed-btn"
+              ><Settings size={18} /><span>{playbackRate}x</span></button>
+              {document.pictureInPictureEnabled && (
+                <button onClick={togglePiP} className="pip-btn" title="Picture-in-Picture"><PictureInPicture2 size={18} /></button>
+              )}
+              {!isFullscreen && (
+                <button className="theater-btn" onClick={() => onTheaterModeChange(!theaterMode)} title="Theater Mode (T)" aria-pressed={theaterMode}>
+                  <RectangleHorizontal size={20} />
+                </button>
+              )}
+              <button onClick={toggleFullscreen} title="Fullscreen (F)">
+                {isFullscreen ? <Minimize size={19} /> : <Maximize size={19} />}
+              </button>
             </div>
           </div>
-
-          <div className="flex items-center justify-between gap-2 text-white">
-            <div className="flex items-center gap-1 sm:gap-2">
-              <button
-                onClick={() => prevVideo && onSelectVideo(prevVideo.id)}
-                disabled={!prevVideo}
-                title="Previous video (Shift+P)"
-                className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/15 disabled:opacity-35"
-              >
-                <SkipBack className="h-4 w-4 fill-white" />
-              </button>
-
-              <button
-                onClick={togglePlay}
-                title={isPlaying ? 'Pause (K / Space)' : 'Play (K / Space)'}
-                className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-white/15"
-              >
-                {isPlaying ? <Pause className="h-5 w-5 fill-white" /> : <Play className="ml-0.5 h-5 w-5 fill-white" />}
-              </button>
-
-              <button
-                onClick={() => nextVideo && onSelectVideo(nextVideo.id)}
-                disabled={!nextVideo}
-                title="Next video (Shift+N)"
-                className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/15 disabled:opacity-35"
-              >
-                <SkipForward className="h-4 w-4 fill-white" />
-              </button>
-
-              <div className="group/vol flex items-center gap-1.5">
-                <button
-                  onClick={() => onVolumeChange(volume, !muted)}
-                  title="Mute / Unmute (M)"
-                  className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/15"
-                >
-                  {muted || volume === 0 ? (
-                    <VolumeX className="h-4 w-4" />
-                  ) : volume < 0.5 ? (
-                    <Volume1 className="h-4 w-4" />
-                  ) : (
-                    <Volume2 className="h-4 w-4" />
-                  )}
-                </button>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.02}
-                  value={muted ? 0 : volume}
-                  onChange={(e) => onVolumeChange(parseFloat(e.target.value), false)}
-                  className="yt-slider hidden w-16 sm:block"
-                  style={{
-                    background: `linear-gradient(to right, #fff ${(muted ? 0 : volume) * 100}%, rgba(255,255,255,0.3) ${(muted ? 0 : volume) * 100}%)`,
-                  }}
-                />
-              </div>
-
-              <div className="ml-1 font-mono text-xs tabular-nums text-white/90">
-                <span>{formatTime(currentTime)}</span>
-                <span className="mx-1 text-white/50">/</span>
-                <span className="text-white/70">{formatTime(duration)}</span>
-              </div>
+        </div>
+      )}
+      {menuOpen && (
+        <div className="player-menu-layer" onClick={closeMenu}>
+          <div className="player-menu player-glass" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between pl-2 text-sm font-semibold">
+              {showSubMenu ? 'Subtitles' : 'Playback speed'}
+              <button className="icon-btn" aria-label="Close settings" onClick={closeMenu}><X size={17} /></button>
             </div>
-
-            <div className="flex items-center gap-1 sm:gap-1.5">
-              <button
-                onClick={() => onAutoplayChange(!autoplay)}
-                title={`Autoplay next is ${autoplay ? 'ON' : 'OFF'}`}
-                className="hidden items-center gap-1.5 rounded-full px-2 py-1 text-[11px] font-medium transition-colors hover:bg-white/15 sm:flex"
-              >
-                <span
-                  className={`relative inline-flex h-3.5 w-7 items-center rounded-full transition-colors ${
-                    autoplay ? 'bg-white/90' : 'bg-white/30'
-                  }`}
-                >
-                  <span
-                    className={`inline-flex h-4 w-4 transform items-center justify-center rounded-full shadow transition-transform ${
-                      autoplay ? 'translate-x-3.5 bg-[#ff0033]' : '-translate-x-0.5 bg-zinc-700'
-                    }`}
-                  >
-                    {autoplay ? (
-                      <Play className="h-2 w-2 fill-white text-white" />
-                    ) : (
-                      <Pause className="h-2 w-2 fill-white text-white" />
-                    )}
-                  </span>
-                </span>
-              </button>
-
-              {subtitleTracks.length > 0 && (
-                <div className="relative">
-                  <button
-                    onClick={() => {
-                      setShowSubMenu((v) => !v);
-                      setShowSpeedMenu(false);
-                    }}
-                    title="Subtitles / Captions (C)"
-                    className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/15 ${
-                      activeSubId ? 'text-[#ff4d6d]' : 'text-white'
-                    }`}
-                  >
-                    <Subtitles className="h-4 w-4" />
+            {showSubMenu ? (
+              <>
+                <button className="setting-row" onClick={() => { setActiveSubId(null); closeMenu(); }}>
+                  Off {!activeSubId && <Check size={16} />}
+                </button>
+                {subtitleTracks.map((sub) => (
+                  <button className="setting-row" key={sub.id} onClick={() => { setActiveSubId(sub.id); closeMenu(); }}>
+                    <span className="truncate">{sub.label}</span>{activeSubId === sub.id && <Check size={16} />}
                   </button>
-
-                  {showSubMenu && (
-                    <div className="absolute right-0 bottom-10 w-44 overflow-hidden rounded-xl border border-white/15 bg-zinc-900/95 py-1 shadow-2xl backdrop-blur-md">
-                      <button
-                        onClick={() => {
-                          setActiveSubId(null);
-                          setShowSubMenu(false);
-                        }}
-                        className="flex w-full items-center justify-between px-3 py-2 text-xs hover:bg-white/10"
-                      >
-                        <span>Off</span>
-                        {activeSubId === null && <Check className="h-3.5 w-3.5 text-[#ff0033]" />}
-                      </button>
-                      {subtitleTracks.map((sub) => (
-                        <button
-                          key={sub.id}
-                          onClick={() => {
-                            setActiveSubId(sub.id);
-                            setShowSubMenu(false);
-                          }}
-                          className="flex w-full items-center justify-between px-3 py-2 text-xs hover:bg-white/10"
-                        >
-                          <span className="truncate">{sub.label}</span>
-                          {activeSubId === sub.id && <Check className="h-3.5 w-3.5 text-[#ff0033]" />}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="relative">
-                <button
-                  onClick={() => {
-                    setShowSpeedMenu((v) => !v);
-                    setShowSubMenu(false);
-                  }}
-                  title="Playback Speed (< / >)"
-                  className="flex h-8 items-center gap-1 rounded-full px-2 text-xs font-semibold transition-colors hover:bg-white/15"
-                >
-                  <Settings className="h-3.5 w-3.5" />
-                  <span>{playbackRate}x</span>
-                </button>
-
-                {showSpeedMenu && (
-                  <div className="absolute right-0 bottom-10 w-44 overflow-hidden rounded-xl border border-white/15 bg-zinc-900/95 py-1 shadow-2xl backdrop-blur-md">
-                    <div className="border-b border-white/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                      Speed
-                    </div>
-                    {SPEED_OPTIONS.map((rate) => (
-                      <button
-                        key={rate}
-                        onClick={() => {
-                          onPlaybackRateChange(rate);
-                          setShowSpeedMenu(false);
-                        }}
-                        className={`flex w-full items-center justify-between px-3 py-1.5 text-xs hover:bg-white/10 ${
-                          rate === playbackRate ? 'font-bold text-[#ff4d6d]' : 'text-white'
-                        }`}
-                      >
-                        <span>{rate === 1 ? 'Normal' : `${rate}x`}</span>
-                        {rate === playbackRate && <Check className="h-3.5 w-3.5 text-[#ff0033]" />}
-                      </button>
-                    ))}
-                    <div className="my-1 border-t border-white/10" />
-                    {onPreservesPitchChange && (
-                      <button
-                        onClick={() => onPreservesPitchChange(!preservesPitch)}
-                        title="Keep voices at their original pitch when changing speed"
-                        className="flex w-full items-center justify-between px-3 py-1.5 text-[11px] text-zinc-200 hover:bg-white/10"
-                      >
-                        <span>Preserve Pitch</span>
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
-                            preservesPitch
-                              ? 'bg-emerald-500/20 text-emerald-400'
-                              : 'bg-amber-500/20 text-amber-400'
-                          }`}
-                        >
-                          {preservesPitch ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
-                    )}
-                    <button
-                      onClick={() => {
-                        resyncAV();
-                        setShowSpeedMenu(false);
-                      }}
-                      className="flex w-full items-center justify-between px-3 py-1.5 text-[11px] text-zinc-200 hover:bg-white/10"
-                    >
-                      <span className="inline-flex items-center gap-1.5">
-                        <RefreshCw className="h-3 w-3 text-[#ff4d6d]" />
-                        Re-sync A/V
-                      </span>
-                      <kbd className="rounded bg-white/10 px-1 font-mono text-[9px] text-zinc-300">S</kbd>
+                ))}
+              </>
+            ) : (
+              <>
+                <div className="rate-grid">
+                  {SPEED_OPTIONS.map((rate) => (
+                    <button key={rate} aria-pressed={rate === playbackRate} onClick={() => { onPlaybackRateChange(rate); closeMenu(); }}>
+                      {rate === 1 ? 'Normal' : `${rate}x`}
                     </button>
-                  </div>
+                  ))}
+                </div>
+                <button className="setting-row" role="switch" aria-checked={autoplay} onClick={() => onAutoplayChange(!autoplay)}>
+                  Autoplay next <span className="switch" />
+                </button>
+                {onPreservesPitchChange && (
+                  <button className="setting-row" role="switch" aria-checked={preservesPitch} onClick={() => onPreservesPitchChange(!preservesPitch)}>
+                    Preserve Pitch <span className="switch" />
+                  </button>
                 )}
-              </div>
-
-              {document.pictureInPictureEnabled && (
-                <button
-                  onClick={togglePiP}
-                  title="Picture-in-Picture"
-                  className="hidden h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/15 sm:flex"
-                >
-                  <PictureInPicture2 className="h-4 w-4" />
+                <button className="setting-row" onClick={() => { resyncAV(); closeMenu(); }}>
+                  <span className="inline-flex items-center gap-2"><RefreshCw size={14} /> Re-sync A/V</span><kbd>S</kbd>
                 </button>
-              )}
-
-              {!isFullscreen && (
-                <button
-                  onClick={() => onTheaterModeChange(!theaterMode)}
-                  title="Theater Mode (T)"
-                  className={`hidden h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/15 lg:flex ${
-                    theaterMode ? 'text-[#ff4d6d]' : ''
-                  }`}
-                >
-                  <RectangleHorizontal className="h-4 w-4" />
-                </button>
-              )}
-
-              <button
-                onClick={toggleFullscreen}
-                title="Fullscreen (F)"
-                className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/15"
-              >
-                {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
-              </button>
-            </div>
+              </>
+            )}
           </div>
         </div>
       )}
