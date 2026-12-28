@@ -69,27 +69,31 @@
   --folder: #f2b749;
   --folder-soft: rgba(242, 183, 73, 0.14);
   flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
   border-radius: 14px;
+  overflow: hidden;
+  transition: border-color .15s ease;
 }
 html.light .module {
   --folder: #b45309;
   --folder-soft: rgba(217, 119, 6, 0.11);
 }
 .module + .module { margin-top: 8px; }
+.module.has-active { border-color: var(--border-strong); }
+.module.is-done { border-color: var(--watched-border); }
 
 .module-toggle {
   position: relative; display: flex; align-items: center; gap: 10px;
   width: 100%; min-height: 56px; padding: 10px 11px; text-align: left;
   background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  border-radius: 14px;
-  overflow: hidden;
-  transition: background-color .15s ease, border-color .15s ease;
+  border: 0;
+  transition: background-color .15s ease;
   overflow-wrap: anywhere;
 }
-.module.has-active .module-toggle { border-color: var(--border-strong); }
-.module.is-done .module-toggle { border-color: var(--watched-border); }
-.module.is-open .module-toggle { margin-bottom: 4px; }
+.module.is-open .module-toggle {
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 4px;
+}
 .module-toggle:disabled { opacity: 1; cursor: auto; }
 .module-toggle:hover { background: var(--bg-hover); }
 
@@ -122,9 +126,10 @@ html.light .module {
 }
 .module-progress > span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
 
-/* Original clean lesson rows from previous design */
+/* Original clean lesson rows tucked neatly inside the folder card */
 .lesson, .lesson-link, .lesson-index, .lesson small { display: flex; align-items: center; }
-.lesson { padding-right: 3px; border-radius: 13px; gap: 4px; }
+.lesson { margin: 2px 6px; padding-right: 3px; border-radius: 13px; gap: 4px; }
+.module.is-open { padding-bottom: 6px; }
 .lesson:hover { background: var(--wash); border-radius: 13px; }
 .lesson-link { width: 100%; min-width: 0; text-align: left; padding: 12px 0; gap: 8px; overflow-wrap: anywhere; }
 .lesson-index { justify-content: center; flex-shrink: 0; width: 38px; font-size: 12px; font-weight: 550; font-variant-numeric: tabular-nums; color: var(--text-muted); }
