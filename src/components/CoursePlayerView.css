@@ -60,37 +60,38 @@
 .playlist .finished span { background: var(--watched); }
 .playlist .chips { margin-top: 16px; }
 .playlist-body {
-  display: flex; flex-direction: column; gap: 8px;
-  padding: 10px 10px 14px; overflow-y: auto;
+  padding: 8px 10px 12px; overflow-y: auto;
   scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
-/* Folder card container — unmistakably separates folders from nested videos */
+/* Folder card header matching requested design, normal block flow so collapsed modules never squish */
 .module {
   --folder: #f2b749;
   --folder-soft: rgba(242, 183, 73, 0.14);
-  background: var(--bg-app);
-  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
   border-radius: 14px;
-  overflow: hidden;
-  transition: border-color .16s ease, background-color .16s ease;
 }
 html.light .module {
   --folder: #b45309;
   --folder-soft: rgba(217, 119, 6, 0.11);
 }
-.module.has-active { border-color: var(--border-strong); }
-.module.is-done { border-color: var(--watched-border); }
+.module + .module { margin-top: 8px; }
 
 .module-toggle {
   position: relative; display: flex; align-items: center; gap: 10px;
   width: 100%; min-height: 56px; padding: 10px 11px; text-align: left;
-  background: var(--bg-elevated); transition: background-color .15s ease;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  overflow: hidden;
+  transition: background-color .15s ease, border-color .15s ease;
   overflow-wrap: anywhere;
 }
+.module.has-active .module-toggle { border-color: var(--border-strong); }
+.module.is-done .module-toggle { border-color: var(--watched-border); }
+.module.is-open .module-toggle { margin-bottom: 4px; }
 .module-toggle:disabled { opacity: 1; cursor: auto; }
 .module-toggle:hover { background: var(--bg-hover); }
-.module.is-open .module-toggle { border-bottom: 1px solid var(--border-subtle); }
 
 .folder-badge {
   display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
@@ -121,57 +122,19 @@ html.light .module {
 }
 .module-progress > span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
 
-/* Nested video list inside an expanded folder with a tree-guide rail */
-.module-children {
-  position: relative;
-  display: flex; flex-direction: column; gap: 2px;
-  padding: 6px 6px 8px 34px;
-}
-.module-children::before {
-  content: ''; position: absolute; left: 25px; top: 8px; bottom: 12px;
-  width: 1px; background: var(--border-strong);
-  opacity: .75;
-}
-
-.lesson, .lesson-link, .lesson-thumb, .lesson small { display: flex; align-items: center; }
-.lesson {
-  position: relative; padding: 0 3px 0 8px; border-radius: 10px; gap: 4px;
-  transition: background-color .14s ease;
-}
-.lesson:hover { background: var(--wash); }
-.lesson-link { width: 100%; min-width: 0; text-align: left; padding: 9px 0; gap: 10px; overflow-wrap: anywhere; }
-
-/* Compact rounded video chip so every lesson clearly reads as a playable video */
-.lesson-thumb {
-  justify-content: center; flex-shrink: 0;
-  width: 28px; height: 20px; border-radius: 6px;
-  background: var(--bg-surface); border: 1px solid var(--border-strong);
-  color: var(--text-secondary); padding-left: 1px;
-  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
-}
-.lesson:hover .lesson-thumb { border-color: var(--text-secondary); color: var(--text-primary); }
-.lesson.is-done .lesson-thumb { background: var(--watched-soft); border-color: var(--watched-border); color: var(--watched); }
-
-.lesson-link strong { font-size: 12.5px; font-weight: 500; line-height: 1.4; color: var(--text-primary); }
-.lesson.is-done .lesson-link strong { color: var(--text-secondary); }
-.lesson small { margin-top: 3px; flex-wrap: wrap; font-size: 11px; line-height: 1.35; color: var(--text-muted); gap: 7px; }
-.lesson-num { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text-secondary); }
-.lesson .icon-btn { color: var(--text-muted); width: 32px; height: 32px; flex-shrink: 0; }
-.lesson .progress-line { width: 45%; height: 3px; margin-top: 6px; }
-
+/* Original clean lesson rows from previous design */
+.lesson, .lesson-link, .lesson-index, .lesson small { display: flex; align-items: center; }
+.lesson { padding-right: 3px; border-radius: 13px; gap: 4px; }
+.lesson:hover { background: var(--wash); border-radius: 13px; }
+.lesson-link { width: 100%; min-width: 0; text-align: left; padding: 12px 0; gap: 8px; overflow-wrap: anywhere; }
+.lesson-index { justify-content: center; flex-shrink: 0; width: 38px; font-size: 12px; font-weight: 550; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.lesson-link strong { font-size: 13px; font-weight: 550; line-height: 1.45; }
+.lesson small { margin-top: 4px; flex-wrap: wrap; font-size: 12px; line-height: 1.35; color: var(--text-muted); gap: 9px; }
+.lesson .icon-btn { color: var(--text-muted); }
+.lesson .progress-line { width: 38%; height: 3px; margin-top: 7px; }
 .lesson[aria-current=true] { background: var(--accent-soft); }
-.lesson[aria-current=true]::before {
-  content: ''; position: absolute; left: 0; top: 8px; bottom: 8px;
-  width: 3px; border-radius: 999px; background: var(--accent);
-}
-.lesson[aria-current=true] .lesson-thumb {
-  background: var(--accent); border-color: var(--accent); color: #fff;
-}
-.lesson[aria-current=true] strong { font-weight: 650; color: var(--text-primary); }
-.lesson[aria-current=true] b { color: var(--accent-ink); font-weight: 600; }
-
-.module-resource { padding: 8px 9px; border-radius: 10px; font-size: 12.5px; }
-.module-resource:hover { background: var(--wash); }
+.lesson[aria-current=true] strong { font-weight: 650; }
+.lesson[aria-current=true] :is(.lesson-index, b) { color: var(--accent-ink); font-weight: 600; }
 @media (max-width: 1160px) {
   .lesson-info { flex-direction: column; align-items: stretch; }
   .lesson-actions button:nth-child(3) { margin-left: auto; }
@@ -185,8 +148,7 @@ html.light .module {
   .show-lessons .selected { color: var(--text-secondary); }
   .show-lessons .lessons-tab { color: var(--text-primary); }
   .study-tabs .lessons-tab { display: flex; }
-  .lesson-link strong { font-size: 13.5px; }
-  .module-title { font-size: 14px; }
+  .lesson-link strong, .module-title { font-size: 14px; }
 }
 @media (max-width: 700px) {
   .watch { padding-top: 0; }
@@ -202,8 +164,6 @@ html.light .module {
   .playlist .chips button { flex: 1; }
   .playlist-heading h2 { font-size: 16px; }
   .module-toggle { padding-inline: 9px; }
-  .module-children { padding-left: 30px; }
-  .module-children::before { left: 23px; }
 }
 @media (max-width: 365px) {
   .lesson-actions button:nth-child(2), .study-tabs svg { display: none; }

@@ -457,47 +457,40 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                     </span>
                   )}
                 </button>
-                {isOpen && (
-                  <div className="module-children">
-                    {sec.videos.map((v) => {
-                      const p = progress[v.id];
-                      const done = Boolean(p?.completed);
-                      const current = v.id === activeVideo.id;
-                      const pct = getVideoProgressPercent(p?.currentTime, p?.duration, done);
-                      return (
-                        <div key={v.id} className={`lesson ${done ? 'is-done' : ''}`} aria-current={current}>
-                          <button className="lesson-link" onClick={() => onSelectVideo(v.id)}>
-                            <span className="lesson-thumb" aria-hidden="true">
-                              <Play size={11} fill="currentColor" />
-                            </span>
-                            <span className="min-w-0 flex-1">
-                              <strong className="line-clamp-2">{v.title}</strong>
-                              <small>
-                                <span className="lesson-num">#{String(v.index + 1).padStart(2, '0')}</span>
-                                {current && <b>Now playing</b>}
-                                {p?.duration ? <span>{!done && (p.currentTime || 0) > 3 ? `${formatTime(p.currentTime)} / ` : ''}{formatTime(p.duration)}</span> : !current && <span>{formatBytes(v.size)}</span>}
-                                {v.resources?.length > 0 && <span className="inline-flex items-center gap-1"><Paperclip size={11} />{v.resources.length}</span>}
-                              </small>
-                              {pct > 0 && !done && <span className="progress-line"><span style={{ width: `${pct}%` }} /></span>}
-                            </span>
-                          </button>
-                          <button
-                            className="icon-btn" title={done ? 'Mark as unwatched' : 'Mark as watched'}
-                            aria-label={`Mark ${v.title} as ${done ? 'unwatched' : 'watched'}`}
-                            onClick={() => onProgressUpdate(v.id, { completed: !done }, true)}
-                          >
-                            {done ? <CheckCircle2 className="done" size={18} /> : <Circle size={18} />}
-                          </button>
-                        </div>
-                      );
-                    })}
-                    {searching && sec.matchingResources.map((resource) => (
-                      <button key={resource.id} className="module-resource file-open" onClick={() => setPreviewResource(resource)}>
-                        <ResourceIcon category={resource.category} /><span className="truncate">{resource.fileName}</span>
+                {isOpen && sec.videos.map((v) => {
+                  const p = progress[v.id];
+                  const done = Boolean(p?.completed);
+                  const current = v.id === activeVideo.id;
+                  const pct = getVideoProgressPercent(p?.currentTime, p?.duration, done);
+                  return (
+                    <div key={v.id} className="lesson" aria-current={current}>
+                      <button className="lesson-link" onClick={() => onSelectVideo(v.id)}>
+                        <span className="lesson-index">{current ? <Play size={15} fill="currentColor" /> : String(v.index + 1).padStart(2, '0')}</span>
+                        <span className="min-w-0 flex-1">
+                          <strong className="line-clamp-2">{v.title}</strong>
+                          <small>
+                            {current && <b>Now playing</b>}
+                            {p?.duration ? <span>{!done && (p.currentTime || 0) > 3 ? `${formatTime(p.currentTime)} / ` : ''}{formatTime(p.duration)}</span> : !current && <span>{formatBytes(v.size)}</span>}
+                            {v.resources?.length > 0 && <span className="inline-flex items-center gap-1"><Paperclip size={12} />{v.resources.length}</span>}
+                          </small>
+                          {pct > 0 && !done && <span className="progress-line"><span style={{ width: `${pct}%` }} /></span>}
+                        </span>
                       </button>
-                    ))}
-                  </div>
-                )}
+                      <button
+                        className="icon-btn" title={done ? 'Mark as unwatched' : 'Mark as watched'}
+                        aria-label={`Mark ${v.title} as ${done ? 'unwatched' : 'watched'}`}
+                        onClick={() => onProgressUpdate(v.id, { completed: !done }, true)}
+                      >
+                        {done ? <CheckCircle2 className="done" size={18} /> : <Circle size={18} />}
+                      </button>
+                    </div>
+                  );
+                })}
+                {isOpen && searching && sec.matchingResources.map((resource) => (
+                  <button key={resource.id} className="file-open" onClick={() => setPreviewResource(resource)}>
+                    <ResourceIcon category={resource.category} /><span className="truncate">{resource.fileName}</span>
+                  </button>
+                ))}
               </div>
             );
           })}
