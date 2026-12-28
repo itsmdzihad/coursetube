@@ -23,6 +23,8 @@ import {
   StickyNote,
   Pencil,
   ListVideo,
+  Folder,
+  FolderOpen,
 } from 'lucide-react';
 import { api } from '../api';
 import type {
@@ -415,50 +417,87 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
           {filteredSections.map((sec) => {
             const isOpen = searching || (expandedSections[sec.id] ?? false);
             const finished = sec.total > 0 && sec.watched === sec.total;
+            const secPct = sec.total > 0 ? Math.round((sec.watched / sec.total) * 100) : 0;
+            const hasActive = sec.videos.some((v) => v.id === activeVideo.id);
+            const resourceCount = sec.resources.length;
             return (
-              <div key={sec.id} className="module">
+              <div
+                key={sec.id}
+                className={`module ${isOpen ? 'is-open' : ''} ${finished ? 'is-done' : ''} ${hasActive ? 'has-active' : ''}`}
+              >
                 <button
                   className="module-toggle" aria-expanded={isOpen} disabled={searching}
                   onClick={() => setExpandedSections((prev) => ({ ...prev, [sec.id]: !isOpen }))}
                 >
-                  {isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-                  <span className="line-clamp-2">{sec.title}</span>
-                  {finished ? <CheckCircle2 size={16} className="done" /> : sec.total > 0 && <small>{sec.watched}/{sec.total}</small>}
-                </button>
-                {isOpen && sec.videos.map((v) => {
-                  const p = progress[v.id];
-                  const done = Boolean(p?.completed);
-                  const current = v.id === activeVideo.id;
-                  const pct = getVideoProgressPercent(p?.currentTime, p?.duration, done);
-                  return (
-                    <div key={v.id} className="lesson" aria-current={current}>
-                      <button className="lesson-link" onClick={() => onSelectVideo(v.id)}>
-                        <span className="lesson-index">{current ? <Play size={15} fill="currentColor" /> : String(v.index + 1).padStart(2, '0')}</span>
-                        <span className="min-w-0 flex-1">
-                          <strong className="line-clamp-2">{v.title}</strong>
-                          <small>
-                            {current && <b>Now playing</b>}
-                            {p?.duration ? <span>{!done && (p.currentTime || 0) > 3 ? `${formatTime(p.currentTime)} / ` : ''}{formatTime(p.duration)}</span> : !current && <span>{formatBytes(v.size)}</span>}
-                            {v.resources?.length > 0 && <span className="inline-flex items-center gap-1"><Paperclip size={12} />{v.resources.length}</span>}
-                          </small>
-                          {pct > 0 && !done && <span className="progress-line"><span style={{ width: `${pct}%` }} /></span>}
+                  <span className="folder-badge" aria-hidden="true">
+                    {isOpen ? <FolderOpen size={15} /> : <Folder size={15} />}
+                  </span>
+                  <span className="module-text">
+                    <span className="module-title line-clamp-2">{sec.title}</span>
+                    <span className="module-meta">
+                      <span>{sec.total} video{sec.total !== 1 ? 's' : ''}</span>
+                      {resourceCount > 0 && (
+                        <span className="inline-flex items-center gap-1">
+                          <Paperclip size={11} />{resourceCount} file{resourceCount !== 1 ? 's' : ''}
                         </span>
+                      )}
+                    </span>
+                  </span>
+                  <span className="module-end">
+                    {finished ? (
+                      <CheckCircle2 size={15} className="done" aria-label="Completed folder" />
+                    ) : sec.total > 0 ? (
+                      <small className="module-count">{sec.watched}/{sec.total}</small>
+                    ) : null}
+                    {isOpen ? <ChevronDown size={15} className="module-chevron" /> : <ChevronRight size={15} className="module-chevron" />}
+                  </span>
+                  {secPct > 0 && !finished && (
+                    <span className="module-progress" aria-hidden="true">
+                      <span style={{ width: `${secPct}%` }} />
+                    </span>
+                  )}
+                </button>
+                {isOpen && (
+                  <div className="module-children">
+                    {sec.videos.map((v) => {
+                      const p = progress[v.id];
+                      const done = Boolean(p?.completed);
+                      const current = v.id === activeVideo.id;
+                      const pct = getVideoProgressPercent(p?.currentTime, p?.duration, done);
+                      return (
+                        <div key={v.id} className={`lesson ${done ? 'is-done' : ''}`} aria-current={current}>
+                          <button className="lesson-link" onClick={() => onSelectVideo(v.id)}>
+                            <span className="lesson-thumb" aria-hidden="true">
+                              <Play size={11} fill="currentColor" />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <strong className="line-clamp-2">{v.title}</strong>
+                              <small>
+                                <span className="lesson-num">#{String(v.index + 1).padStart(2, '0')}</span>
+                                {current && <b>Now playing</b>}
+                                {p?.duration ? <span>{!done && (p.currentTime || 0) > 3 ? `${formatTime(p.currentTime)} / ` : ''}{formatTime(p.duration)}</span> : !current && <span>{formatBytes(v.size)}</span>}
+                                {v.resources?.length > 0 && <span className="inline-flex items-center gap-1"><Paperclip size={11} />{v.resources.length}</span>}
+                              </small>
+                              {pct > 0 && !done && <span className="progress-line"><span style={{ width: `${pct}%` }} /></span>}
+                            </span>
+                          </button>
+                          <button
+                            className="icon-btn" title={done ? 'Mark as unwatched' : 'Mark as watched'}
+                            aria-label={`Mark ${v.title} as ${done ? 'unwatched' : 'watched'}`}
+                            onClick={() => onProgressUpdate(v.id, { completed: !done }, true)}
+                          >
+                            {done ? <CheckCircle2 className="done" size={18} /> : <Circle size={18} />}
+                          </button>
+                        </div>
+                      );
+                    })}
+                    {searching && sec.matchingResources.map((resource) => (
+                      <button key={resource.id} className="module-resource file-open" onClick={() => setPreviewResource(resource)}>
+                        <ResourceIcon category={resource.category} /><span className="truncate">{resource.fileName}</span>
                       </button>
-                      <button
-                        className="icon-btn" title={done ? 'Mark as unwatched' : 'Mark as watched'}
-                        aria-label={`Mark ${v.title} as ${done ? 'unwatched' : 'watched'}`}
-                        onClick={() => onProgressUpdate(v.id, { completed: !done }, true)}
-                      >
-                        {done ? <CheckCircle2 className="done" size={18} /> : <Circle size={18} />}
-                      </button>
-                    </div>
-                  );
-                })}
-                {searching && sec.matchingResources.map((resource) => (
-                  <button key={resource.id} className="file-open" onClick={() => setPreviewResource(resource)}>
-                    <ResourceIcon category={resource.category} /><span className="truncate">{resource.fileName}</span>
-                  </button>
-                ))}
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}
