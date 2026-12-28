@@ -11,6 +11,7 @@ A YouTube-style local course player web application built with **React 19 + Type
 - **Natural Numeric Sorting**: `Lesson 2` always comes before `Lesson 10`
 - **YouTube-Style Video Player**:
   - Playback speed from `0.5x` up to `3x` (including `2x`)
+  - Automatic sync repair for H.264/AAC MKV lessons with repeated timestamp gaps. A browser worker checks the first 30 seconds and, if needed, prepares a temporary MP4 without re-encoding or changing the source file. Large lessons can take a few seconds to open.
   - Next / Previous video buttons + Auto-play Next countdown
   - Volume slider, Mute, Fullscreen, Theater Mode, Picture-in-Picture, Subtitles/CC
   - Full keyboard shortcuts (`Space`/`K`, `←`/`→`, `J`/`L`, `M`, `F`, `T`, `C`, `<`/`>`, `Shift+N`/`P`, `0`–`9`)

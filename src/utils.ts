@@ -1,3 +1,21 @@
+export interface TimingGap {
+  at: number; // original timestamp of the first frame after the gap, in seconds
+  shift: number; // cumulative empty time removed through this frame
+}
+
+export function toPlaybackTime(time: number, gaps: TimingGap[]) {
+  let low = 0;
+  let high = gaps.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (gaps[mid].at <= time) low = mid + 1;
+    else high = mid;
+  }
+  const mapped = time - (low ? gaps[low - 1].shift : 0);
+  // A subtitle or saved position can fall inside the empty interval.
+  return low < gaps.length ? Math.min(mapped, gaps[low].at - gaps[low].shift) : mapped;
+}
+
 export function formatTime(seconds: number | undefined | null): string {
   if (!seconds || !Number.isFinite(seconds) || seconds < 0) return '0:00';
   const total = Math.floor(seconds);

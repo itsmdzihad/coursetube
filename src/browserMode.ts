@@ -894,15 +894,12 @@ export const browserMode = {
     return { settings: next };
   },
 
-  async getStreamUrl(courseId: string, videoId: string): Promise<string | null> {
+  async getVideoFile(courseId: string, videoId: string): Promise<File | null> {
     const course = await idbGet<Course>(STORE_COURSES, courseId);
     if (!course) return null;
     const video = findVideo(course, videoId);
     if (!video) return null;
-    const fileMap = sessionFiles.get(courseId);
-    const file = fileMap?.get(video.relPath);
-    if (!file) return null;
-    return getOrCreateBlobUrl(`${courseId}:vid:${video.relPath}`, file);
+    return sessionFiles.get(courseId)?.get(video.relPath) ?? null;
   },
 
   getCoverUrlSync(courseId: string, coverRelPath?: string | null): string | null {

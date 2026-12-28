@@ -850,7 +850,7 @@ export const CoursePlayerView: React.FC<CoursePlayerViewProps> = ({
                 ['F', 'Fullscreen'],
                 ['T', 'Theater mode'],
                 ['C', 'Toggle subtitles'],
-                ['S', 'Re-sync audio & video (fixes 2x/3x drift)'],
+                ['S', 'Re-sync audio & video'],
                 ['0 – 9', 'Jump to 0% – 90%'],
               ].map(([keys, desc]) => (
                 <div key={keys} className="flex items-center justify-between rounded-lg px-2 py-1.5" style={{ backgroundColor: 'var(--bg-elevated)' }}>

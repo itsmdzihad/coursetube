@@ -21,8 +21,9 @@ import {
   FolderOpen,
 } from 'lucide-react';
 import { api } from '../api';
+import type { PlaybackMedia } from '../matroskaSync';
 import type { VideoItem, VideoProgress } from '../types';
-import { formatTime } from '../utils';
+import { formatTime, toPlaybackTime, type TimingGap } from '../utils';
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 
@@ -90,13 +91,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const currentTimeRef = useRef<number>(0);
   const durationRef = useRef<number>(0);
   const activeVideoIdRef = useRef<string>(video.id);
-  const stallStartedAtRef = useRef<number | null>(null);
-  const lastResyncAtRef = useRef<number>(0);
-  const lastDroppedFramesRef = useRef<number>(0);
-  const prevRateRef = useRef<number>(playbackRate);
-  const prevPitchRef = useRef<boolean>(preservesPitch);
-
-  const [streamSrc, setStreamSrc] = useState<string | null>(null);
+  const [source, setSource] = useState<{ id: string; url: string; gaps: TimingGap[] } | null>(null);
+  const streamSrc = source?.id === video.id ? source.url : undefined;
   const [subtitleTracks, setSubtitleTracks] = useState<Array<{ id: string; label: string; src: string }>>([]);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -122,30 +118,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     setFeedback({ id: Date.now() + Math.random(), type, text });
   }, []);
 
-  /**
-   * Flush Chromium's audio WSOLA time-stretcher & video decoder queues back
-   * into exact PTS lockstep by micro-seeking to the current timestamp.
-   */
-  const resyncAV = useCallback((silent = false) => {
+  // Only seek on explicit request. Dropped frames at 3x aren't a drift measurement.
+  const resyncAV = useCallback(() => {
     const el = videoRef.current;
-    if (!el || !el.duration || el.readyState < 2) return;
-    const now = Date.now();
-    if (silent && now - lastResyncAtRef.current < 12000) return;
-    lastResyncAtRef.current = now;
-
-    const target = el.currentTime;
-    const wasPlaying = !el.paused;
-    el.currentTime = Math.max(0, Math.min(el.duration, target));
-    el.defaultPlaybackRate = playbackRate;
-    el.playbackRate = playbackRate;
-    applyPreservesPitch(el, preservesPitch);
-    if (wasPlaying && el.paused) {
-      el.play().catch(() => {});
-    }
-    if (!silent) {
-      flashFeedback('sync', 'A/V Synced');
-    }
-  }, [playbackRate, preservesPitch, flashFeedback]);
+    if (!el || el.readyState < 2 || el.seeking || el.ended) return;
+    el.currentTime = el.currentTime;
+    flashFeedback('sync', 'Re-syncing A/V');
+  }, [flashFeedback]);
 
   const resetHideTimer = useCallback(() => {
     setShowControls(true);
@@ -159,22 +138,44 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }, 2800);
   }, []);
 
-  // Resolve blob URL for video and subtitles
+  // Own the URL for just this lesson: a repaired Blob can be hundreds of MB.
   useEffect(() => {
     let cancelled = false;
-    setStreamSrc(null);
+    let worker: Worker | undefined;
+    let url: string | undefined;
+    setSource(null);
     setSubtitleTracks([]);
     setVideoError(null);
+    setIsBuffering(false);
+    setIsPlaying(false);
 
     if (needsReconnect) return;
 
-    api.getStreamUrl(courseId, video.id).then((url) => {
+    const load = ({ blob, gaps }: PlaybackMedia) => {
+      worker?.terminate();
+      if (cancelled || url) return;
+      url = URL.createObjectURL(blob);
+      setSource({ id: video.id, url, gaps });
+    };
+
+    api.getVideoFile(courseId, video.id).then((file) => {
       if (cancelled) return;
-      if (!url) {
+      if (!file) {
         setVideoError('Folder access is needed to play this video. Click "Reconnect Folder".');
         return;
       }
-      setStreamSrc(url);
+      const useOriginal = () => load({ blob: file, gaps: [] });
+      if (video.ext !== '.mkv') return useOriginal();
+      try {
+        worker = new Worker(new URL('../matroska.worker.ts', import.meta.url), { type: 'module' });
+        worker.onmessage = (event: MessageEvent<PlaybackMedia>) => load(event.data);
+        worker.onerror = worker.onmessageerror = useOriginal;
+        worker.postMessage(file);
+      } catch {
+        useOriginal();
+      }
+    }).catch(() => {
+      if (!cancelled) setVideoError('Could not open this lesson. Try reconnecting the folder.');
     });
 
     if (video.subtitles && video.subtitles.length > 0) {
@@ -192,8 +193,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     return () => {
       cancelled = true;
+      worker?.terminate();
+      if (url) URL.revokeObjectURL(url);
     };
-  }, [courseId, video.id, video.subtitles, needsReconnect]);
+  }, [courseId, video.id, video.ext, video.subtitles, needsReconnect]);
 
   // Flush progress before unmount or switching video
   useEffect(() => {
@@ -239,46 +242,18 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     resumeAppliedForVideoRef.current = null;
     currentTimeRef.current = 0;
     durationRef.current = 0;
-    stallStartedAtRef.current = null;
-    lastDroppedFramesRef.current = 0;
     setActiveSubId(video.subtitles?.length ? video.subtitles[0].id : null);
     resetHideTimer();
   }, [video.id, video.subtitles, resetHideTimer]);
 
-  // Apply playbackRate & preservesPitch cleanly; flush audio buffer when entering high speed or toggling pitch lock
+  // Let the browser change speed on its existing media clock.
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
     el.defaultPlaybackRate = playbackRate;
     el.playbackRate = playbackRate;
     applyPreservesPitch(el, preservesPitch);
-
-    const jumpedToHighSpeed = prevRateRef.current < 2 && playbackRate >= 2;
-    const pitchChanged = prevPitchRef.current !== preservesPitch;
-    prevRateRef.current = playbackRate;
-    prevPitchRef.current = preservesPitch;
-
-    if (!el.paused && el.readyState >= 2 && (jumpedToHighSpeed || pitchChanged)) {
-      resyncAV(true);
-    }
-  }, [playbackRate, preservesPitch, resyncAV]);
-
-  // Periodic dropped-frame drift guard at 2x+ playback
-  useEffect(() => {
-    if (playbackRate < 2) return;
-    const id = window.setInterval(() => {
-      const el = videoRef.current;
-      if (!el || el.paused || el.readyState < 3 || typeof el.getVideoPlaybackQuality !== 'function') return;
-      const quality = el.getVideoPlaybackQuality();
-      const dropped = quality.droppedVideoFrames || 0;
-      const delta = dropped - lastDroppedFramesRef.current;
-      lastDroppedFramesRef.current = dropped;
-      if (delta >= 15) {
-        resyncAV(true);
-      }
-    }, 40000);
-    return () => window.clearInterval(id);
-  }, [playbackRate, resyncAV]);
+  }, [playbackRate, preservesPitch, video.id]);
 
   useEffect(() => {
     if (videoRef.current) {
@@ -295,7 +270,20 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       const sub = subtitleTracks[i];
       tracks[i].mode = sub && sub.id === activeSubId ? 'showing' : 'hidden';
     }
-  }, [activeSubId, subtitleTracks, duration]);
+  }, [activeSubId, subtitleTracks, streamSrc]);
+
+  // The native <track> load event doesn't bubble to React's root listener.
+  const syncSubtitles = useCallback((element: HTMLTrackElement | null) => {
+    if (!element || !source?.gaps.length) return;
+    const retime = () => {
+      for (const cue of Array.from(element.track.cues ?? [])) {
+        cue.startTime = toPlaybackTime(cue.startTime, source.gaps);
+        cue.endTime = toPlaybackTime(cue.endTime, source.gaps);
+      }
+    };
+    element.addEventListener('load', retime, { once: true });
+    return () => element.removeEventListener('load', retime);
+  }, [source]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -436,7 +424,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         cycleSpeed(-1);
       } else if (key === 's' || key === 'S') {
         e.preventDefault();
-        resyncAV(false);
+        resyncAV();
       } else if (/^[0-9]$/.test(key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const el = videoRef.current;
         if (el && el.duration) {
@@ -475,13 +463,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     el.muted = muted;
     setDuration(el.duration);
     durationRef.current = el.duration;
-    if (typeof el.getVideoPlaybackQuality === 'function') {
-      lastDroppedFramesRef.current = el.getVideoPlaybackQuality().droppedVideoFrames || 0;
-    }
 
     if (resumeAppliedForVideoRef.current !== video.id) {
       resumeAppliedForVideoRef.current = video.id;
-      const resumeAt = savedProgress?.currentTime || 0;
+      const savedTime = savedProgress?.currentTime || 0;
+      // Progress saved before repair refers to the longer, original timeline.
+      const resumeAt = source?.gaps.length && (savedProgress?.duration ?? 0) > el.duration + 0.02
+        ? toPlaybackTime(savedTime, source.gaps)
+        : savedTime;
       const shouldResume = resumeAt > 3 && (!el.duration || resumeAt < el.duration - 4);
       if (shouldResume) {
         el.currentTime = resumeAt;
@@ -598,7 +587,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         <video
           ref={videoRef}
           key={video.id}
-          src={streamSrc || undefined}
+          src={streamSrc}
           playsInline
           preload="auto"
           className="h-full w-full cursor-pointer object-contain"
@@ -625,20 +614,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             setIsBuffering(false);
           }}
           onPause={handlePause}
-          onWaiting={() => {
-            stallStartedAtRef.current = Date.now();
-            setIsBuffering(true);
-          }}
-          onPlaying={() => {
-            setIsBuffering(false);
-            if (stallStartedAtRef.current !== null) {
-              const stalledMs = Date.now() - stallStartedAtRef.current;
-              stallStartedAtRef.current = null;
-              if (stalledMs > 250 && playbackRate >= 1.5) {
-                resyncAV(true);
-              }
-            }
-          }}
+          onWaiting={() => setIsBuffering(true)}
+          onPlaying={() => setIsBuffering(false)}
           onEnded={handleEnded}
           onError={() =>
             setVideoError(
@@ -646,8 +623,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             )
           }
         >
-          {subtitleTracks.map((sub) => (
-            <track key={sub.id} kind="subtitles" label={sub.label} src={sub.src} />
+          {streamSrc && subtitleTracks.map((sub) => (
+            <track key={sub.id} ref={syncSubtitles} kind="subtitles" label={sub.label} src={sub.src} />
           ))}
         </video>
       )}
@@ -666,9 +643,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         </div>
       )}
 
-      {isBuffering && !videoError && !needsReconnect && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+      {(isBuffering || !streamSrc) && !videoError && !needsReconnect && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
           <div className="h-12 w-12 animate-spin rounded-full border-4 border-white/20 border-t-[#ff0033]" />
+          {!streamSrc && video.ext === '.mkv' && <span className="text-xs text-white">Checking audio and video timing…</span>}
         </div>
       )}
 
@@ -973,7 +951,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                     {onPreservesPitchChange && (
                       <button
                         onClick={() => onPreservesPitchChange(!preservesPitch)}
-                        title="Turning this off eliminates WSOLA audio buffer drift at 2x–3x"
+                        title="Keep voices at their original pitch when changing speed"
                         className="flex w-full items-center justify-between px-3 py-1.5 text-[11px] text-zinc-200 hover:bg-white/10"
                       >
                         <span>Preserve Pitch</span>
@@ -990,7 +968,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                     )}
                     <button
                       onClick={() => {
-                        resyncAV(false);
+                        resyncAV();
                         setShowSpeedMenu(false);
                       }}
                       className="flex w-full items-center justify-between px-3 py-1.5 text-[11px] text-zinc-200 hover:bg-white/10"

@@ -36,8 +36,8 @@ export const api = {
 
   saveSettings: (patch: Partial<AppSettings>) => browserMode.saveSettings(patch),
 
-  getStreamUrl: (courseId: string, videoId: string) =>
-    browserMode.getStreamUrl(courseId, videoId),
+  getVideoFile: (courseId: string, videoId: string) =>
+    browserMode.getVideoFile(courseId, videoId),
 
   getCoverUrlSync: (courseId: string, coverRelPath?: string | null) =>
     browserMode.getCoverUrlSync(courseId, coverRelPath),
